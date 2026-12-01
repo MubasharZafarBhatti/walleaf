@@ -65,7 +65,7 @@ import { useConfirmActivityChange, useConfirmOutflow } from '../hooks/useConfirm
 import { ActivityDetailScreen, ActivityListScreen } from './ActivityScreens';
 import { activityOrderSetting, activitySubtitle, listActivity, type ActivityRow } from '../services/activity/ActivityService';
 import { AccountAdjustScreen, AccountDetailScreen, AccountEditScreen, ArchivedAccountsPanel } from './AccountScreens';
-import { GroupDetailScreen, GroupEditScreen, GroupListPanel, GroupReconcileScreen, GroupSettleScreen } from './GroupScreens';
+import { GroupDetailScreen, GroupEditScreen, GroupListPanel, GroupMemberScreen, GroupReconcileScreen, GroupSettleScreen } from './GroupScreens';
 import { SplitScreen } from './SplitScreen';
 import { PlannedPaymentDetailScreen } from './PlannedPaymentScreens';
 import { updateTransaction } from '../services/finance/TransactionService';
@@ -329,6 +329,7 @@ export function AppNavigator() {
             <Stack.Screen name="PersonEdit" component={PersonEditScreen} />
             <Stack.Screen name="ActivityDetail" component={ActivityDetailScreen} />
             <Stack.Screen name="GroupDetail" component={GroupDetailScreen} />
+            <Stack.Screen name="GroupMember" component={GroupMemberScreen} getId={({ params }) => params && 'groupId' in params && 'identity' in params ? `${String(params.groupId)}:${String(params.identity)}` : undefined} />
             <Stack.Screen name="GroupEdit" component={GroupEditScreen} />
             <Stack.Screen name="GroupReconcile" component={GroupReconcileScreen} />
             <Stack.Screen name="GroupSettle" component={GroupSettleScreen} />

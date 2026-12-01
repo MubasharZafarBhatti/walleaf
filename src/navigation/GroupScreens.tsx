@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { Card, EmptyState, ListRow, MoneyText, PrimaryButton, RowIcon, SecondaryButton, SectionHeader, TextField } from '../components/common';
@@ -11,6 +11,8 @@ import { useDirtyForm } from '../hooks/useDirtyForm';
 import { useSubmitGuard } from '../hooks/useSubmitGuard';
 import { useConfirmOutflow } from '../hooks/useConfirmOutflow';
 import { archiveGroup, buildGroupNetSettlement, groupPersonLedger, groupPositionLabel, readGroupSnapshot, reconcileAllocation, restoreGroup, saveGroupDetails, setAllocationUnrelated, settleGroup, type GroupSnapshot } from '../services/groups/GroupService';
+import { buildGroupBreakdown, debtSentence, routeSentence, type GroupBreakdown, type GroupMemberTotals } from '../services/groups/GroupBreakdown';
+import { personIdentity, selfIdentity } from '../services/split/SharedBillCalculation';
 import { readPersonSnapshot } from '../services/people/PersonService';
 import { buildBalanceCrossingMessage, resolvePeopleAction } from '../services/people/PeopleBalanceService';
 import { colors, spacing } from '../theme';
@@ -39,6 +41,46 @@ function useGroupSnapshot(groupId?: string, currency?: string) {
     return () => { active = false; };
   }, [db, groupId, currency, focused, groups, entries, version]);
   return { snapshot: snapshot?.group.id === groupId ? snapshot : null, error, retry: () => setVersion((v) => v + 1) };
+}
+
+/** Everyone's totals and who owes whom for the snapshot's currency; null while loading or when amounts are out of range. */
+function useGroupBreakdown(snapshot: GroupSnapshot | null): GroupBreakdown | null {
+  const { allPeople } = useAppData();
+  return useMemo(() => {
+    if (!snapshot) return null;
+    try { return buildGroupBreakdown(snapshot, allPeople ?? []); } catch { return null; }
+  }, [snapshot, allPeople]);
+}
+
+const balanceTone = (amountMinor: number) => amountMinor > 0 ? 'positive' as const : amountMinor < 0 ? 'negative' as const : 'neutral' as const;
+
+function balanceStatus(member: GroupMemberTotals) {
+  if (member.isSelf) return member.balanceMinor > 0 ? 'You get back' : member.balanceMinor < 0 ? 'You owe' : 'You are settled up';
+  return member.balanceMinor > 0 ? `${member.name} gets back` : member.balanceMinor < 0 ? `${member.name} owes` : `${member.name} is settled up`;
+}
+
+function BalanceTag({ amountMinor, fmt }: { amountMinor: number; fmt: (amount: number) => string }) {
+  const color = amountMinor > 0 ? colors.positive : amountMinor < 0 ? colors.negative : colors.muted;
+  return <View style={styles.tag}>
+    <Text style={[styles.tagLabel, { color }]}>{amountMinor > 0 ? 'Gets back' : amountMinor < 0 ? 'Owes' : 'Settled'}</Text>
+    {amountMinor ? <Text style={[styles.tagAmount, { color }]}>{fmt(Math.abs(amountMinor))}</Text> : null}
+  </View>;
+}
+
+function GroupTotals({ breakdown, fmt, onOpen }: { breakdown: GroupBreakdown | null; fmt: (amount: number) => string; onOpen: (identity: string) => void }) {
+  if (!breakdown) return <Text style={styles.muted}>Totals for this group could not be worked out.</Text>;
+  const nameOf = (identity: string) => breakdown.members.find((member) => member.identity === identity)?.name ?? 'Unavailable person';
+  return <>
+    <SectionHeader title="Everyone's totals" info="Spent is each person's own part of the bills. Paid is the money they put in. The difference, with any payments, is what they get back or owe. Tap a person to see how it adds up." />
+    {breakdown.members.map((member) => <ListRow key={member.identity} card icon={member.isSelf ? 'person-circle-outline' : 'person-outline'} iconTone={balanceTone(member.balanceMinor)}
+      title={member.name} subtitle={`Spent ${fmt(member.shareMinor)}\nPaid ${fmt(member.paidMinor)}${member.isMember ? '' : ' | Not in the group now'}`}
+      right={<BalanceTag amountMinor={member.balanceMinor} fmt={fmt} />} onPress={() => onOpen(member.identity)} />)}
+    <SectionHeader title="Who owes who" info="Each pair is shown once, with all their bills in this group set against each other. Payments between you and others are counted. Walleaf does not record payments between two other people." />
+    {breakdown.debts.length ? breakdown.debts.map((debt) => <ListRow key={`${debt.from}:${debt.to}`} card icon="swap-horizontal-outline" iconTone={debt.from === selfIdentity ? 'negative' : debt.to === selfIdentity ? 'positive' : 'neutral'}
+      title={debtSentence(debt, nameOf)} titleLines={2} right={<MoneyText amount={debt.amountMinor} />} onPress={() => onOpen(debt.from)} />) : <Text style={styles.muted}>Everyone is settled up in this group.</Text>}
+    {breakdown.unreadBills.length ? <Text style={styles.muted}>{breakdown.unreadBills.length === 1 ? '1 older bill could not be checked, so it is' : `${breakdown.unreadBills.length} older bills could not be checked, so they are`} not counted in these totals.</Text> : null}
+    {!breakdown.consistent && !breakdown.unreadBills.length ? <Text style={styles.muted}>Some older records do not match their bills. Amounts with you follow your recorded balances.</Text> : null}
+  </>;
 }
 
 export function GroupListPanel({ navigation, active: visible = true }: any) {
@@ -91,10 +133,12 @@ export function GroupDetailScreen({ route, navigation }: any) {
   const groupId = route.params.groupId as string;
   const [currency, setCurrency] = useState<string | undefined>(route.params?.currency);
   const { snapshot, error, retry } = useGroupSnapshot(groupId, currency);
+  const breakdown = useGroupBreakdown(snapshot);
   const accountLabel = useAccountLabel();
   const fmt = (amount: number) => formatMoney(amount, snapshot?.currency);
   if (!snapshot) return <FormScreen title="Group"><EmptyState title={error || 'Loading group...'} />{error ? <SecondaryButton title="Retry" onPress={retry} /> : null}</FormScreen>;
-  const { group, expenses, members, positions, history } = snapshot;
+  const { group, expenses, positions, history } = snapshot;
+  const openMember = (identity: string) => navigation.navigate('GroupMember', { groupId, identity, currency: snapshot.currency });
   const archive = () => form.submit(async () => {
     if (!db || !await confirm({ title: 'Archive group?', message: `${snapshot.ambiguous || snapshot.targets.some((t) => t.remaining_minor) ? 'There are open or unreconciled amounts. ' : ''}History and balances will remain visible under archived groups, but new expenses and settlements will be disabled. Archiving does not settle balances or move any money.`, confirmText: 'Archive', destructive: true })) return;
     try { await archiveGroup(db, groupId, group.updated_at); await form.saved('Group archived', retry); }
@@ -113,20 +157,19 @@ export function GroupDetailScreen({ route, navigation }: any) {
       <Text style={styles.muted}>Group expenses: {fmt(expenses.reduce((sum, e) => sum + e.total_amount_minor, 0))}</Text>
     </Card>
     {!group.is_archived ? <><PrimaryButton title="Add Group Expense" onPress={() => navigation.navigate('Split', { groupId })} /><SecondaryButton title="Rename / Manage Members" onPress={() => navigation.navigate('GroupEdit', { groupId })} /><SecondaryButton title="Archive Group" disabled={form.saving} onPress={archive} /></> : <PrimaryButton title="Restore Group" onPress={restore} saving={form.saving} />}
+    <GroupTotals breakdown={breakdown} fmt={fmt} onOpen={openMember} />
     <SectionHeader title="Balances with you" />
     {positions.map((p) => <Card key={p.personId}>
-      <View style={styles.positionHeader}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Open ${p.name} in this group`} onPress={() => openMember(personIdentity(p.personId))} style={styles.positionHeader}>
         <RowIcon name="person-outline" tone={p.ambiguous ? 'neutral' : p.balanceMinor > 0 ? 'positive' : p.balanceMinor < 0 ? 'negative' : 'neutral'} />
         <Text style={styles.body}>{p.name}</Text>
-      </View>
+      </Pressable>
       <Text style={styles.muted}>They owe you {fmt(p.owedMinor)} | You owe {fmt(p.oweMinor)}</Text>
       <Text style={styles.muted}>{p.ambiguous ? 'Reconciliation needed' : p.owedMinor || p.oweMinor ? `Net: ${fmt(p.balanceMinor)}` : 'Settled'}</Text>
       {!group.is_archived && (p.owedMinor > 0 || p.oweMinor > 0) ? <SecondaryButton title={p.ambiguous ? `Review money with ${p.name}` : `Settle with ${p.name}`} onPress={() => navigation.navigate(p.ambiguous ? 'GroupReconcile' : 'GroupSettle', { groupId, personId: p.personId, currency: snapshot.currency })} /> : null}
     </Card>)}
     {snapshot.invalidHistory ? <Text style={styles.muted}>Some older obligations have invalid links. They remain read-only; no amounts have been guessed.</Text> : null}
     {!group.is_archived ? <SecondaryButton title="Review earlier money / reconciliation" onPress={() => navigation.navigate('GroupReconcile', { groupId, currency: snapshot.currency })} /> : null}
-    <SectionHeader title="People in this group" />
-    {members.map((m) => <ListRow key={m.id} card icon={m.is_self ? 'person-circle-outline' : 'person-outline'} title={m.is_self ? 'You' : m.name} subtitle={m.is_self ? 'You (me)' : 'Current member'} />)}
     <SectionHeader title="Payments applied to this group" />
     {history.length ? history.map((entry) => <ListRow key={entry.id} card icon="person-outline" iconTone={['GIVEN', 'PAID_BACK'].includes(entry.type) ? 'negative' : 'positive'} title={`${['GIVEN', 'PAID_BACK'].includes(entry.type) ? 'Paid to' : 'Received from'} ${entry.person_name}`} subtitle={`${displayFullDate(entry.occurred_on)} | ${entry.title} | Group portion ${fmt(entry.allocated_minor)} of ${fmt(entry.amount_minor)}`} right={<MoneyText amount={entry.allocated_minor} />} onPress={() => navigation.navigate('ActivityDetail', { kind: 'person', sourceId: entry.id })} />) : <Text style={styles.muted}>No payments allocated yet. Earlier cash is never assigned automatically.</Text>}
     {snapshot.offsets.length ? <><SectionHeader title="Confirmed offsets — no money moved" />{snapshot.offsets.map((offset) => <ListRow key={offset.id} card icon="git-compare-outline" title={offset.person_name} subtitle={`${offset.source_title} offset against ${offset.target_title}`} right={<MoneyText amount={offset.amount_minor} />} />)}</> : null}
@@ -135,6 +178,89 @@ export function GroupDetailScreen({ route, navigation }: any) {
       <Card><Text style={styles.body}>{expense.title}</Text><MoneyText amount={expense.total_amount_minor} /><Text style={styles.muted}>{expense.category_name} | {displayFullDate(expense.occurred_on)}</Text>
         {modernBill(expense.split_definition) ? <SharedBillDetail records={{ split: expense, participants: snapshot.participants.filter(p => p.split_group_id === expense.id), transactions: [], entries: [] }} accountName={expense.account_name ? accountLabel({ name: expense.account_name, currency: snapshot.currency }) : expense.account_name} /> : <><Text style={styles.muted}>Paid by {expense.payer_is_self ? `You from ${accountLabel({ name: expense.account_name ?? '', currency: snapshot.currency })}` : expense.payer_name}</Text>{snapshot.participants.filter((p) => p.split_group_id === expense.id).map((p) => <Text key={p.id} style={styles.muted}>{p.is_self ? 'You' : p.name}: {fmt(p.share_minor)}</Text>)}</>}
       </Card></Pressable>)}
+    </CurrencyProvider>
+  </FormScreen>;
+}
+
+function TotalLine({ label, value, strong = false, color }: { label: string; value: string; strong?: boolean; color?: string }) {
+  return <View style={[styles.line, strong ? styles.lineStrong : null]}>
+    <Text style={[styles.lineLabel, strong ? styles.lineLabelStrong : null]}>{label}</Text>
+    <Text style={[styles.lineValue, strong ? styles.lineLabelStrong : null, color ? { color } : null]}>{value}</Text>
+  </View>;
+}
+
+/** One person's (or your) totals in a group, who they owe and who owes them, and the bills behind it. */
+export function GroupMemberScreen({ route, navigation }: any) {
+  const groupId = route.params.groupId as string;
+  const identity = route.params.identity as string;
+  const [currency, setCurrency] = useState<string | undefined>(route.params?.currency);
+  const { snapshot, error, retry } = useGroupSnapshot(groupId, currency);
+  const breakdown = useGroupBreakdown(snapshot);
+  const fmt = (amount: number) => formatMoney(amount, snapshot?.currency);
+  if (!snapshot || !breakdown) return <FormScreen title="Group member"><EmptyState title={error || (snapshot ? 'Totals for this group could not be worked out.' : 'Loading...')} />{error ? <SecondaryButton title="Retry" onPress={retry} /> : null}</FormScreen>;
+  const member = breakdown.members.find((row) => row.identity === identity);
+  const nameOf = (id: string) => breakdown.members.find((row) => row.identity === id)?.name ?? 'Unavailable person';
+  const open = (id: string) => navigation.navigate('GroupMember', { groupId, identity: id, currency: snapshot.currency });
+  if (!member) return <FormScreen title="Group member">
+    <CurrencySwitch options={snapshot.currencies} value={snapshot.currency} onChange={setCurrency} />
+    <EmptyState title="Nothing for this person in this group." />
+  </FormScreen>;
+  const you = member.isSelf;
+  const who = you ? 'you' : member.name;
+  const owes = breakdown.debts.filter((debt) => debt.from === identity);
+  const owed = breakdown.debts.filter((debt) => debt.to === identity);
+  const bills = breakdown.bills.filter((bill) => bill.positions.some((position) => position.identity === identity && (position.paidMinor || position.shareMinor)));
+  const payments = breakdown.payments.filter((payment) => payment.from === identity || payment.to === identity);
+  const offsets = breakdown.offsets.filter((offset) => you || offset.identity === identity);
+  const position = member.personId ? snapshot.positions.find((row) => row.personId === member.personId) : undefined;
+  const withOthers = [...owes, ...owed].some((debt) => debt.from !== selfIdentity && debt.to !== selfIdentity);
+  const tone = member.balanceMinor > 0 ? colors.positive : member.balanceMinor < 0 ? colors.negative : colors.text;
+  return <FormScreen title={member.name}>
+    <CurrencySwitch options={snapshot.currencies} value={snapshot.currency} onChange={setCurrency} />
+    <CurrencyProvider currency={snapshot.currency}>
+    <Card>
+      <Text style={styles.muted}>{snapshot.group.name}{member.isMember ? '' : ' | Not in the group now'}</Text>
+      <Text style={styles.body}>{balanceStatus(member)}</Text>
+      {member.balanceMinor ? <MoneyText amount={Math.abs(member.balanceMinor)} type={balanceTone(member.balanceMinor)} /> : null}
+      <TotalLine label={you ? 'You paid for bills' : 'Paid for bills'} value={fmt(member.paidMinor)} />
+      <TotalLine label={you ? 'Your share of bills' : 'Their share of bills'} value={`- ${fmt(member.shareMinor)}`} />
+      {member.paymentsMadeMinor ? <TotalLine label="Payments made to settle" value={`+ ${fmt(member.paymentsMadeMinor)}`} /> : null}
+      {member.paymentsReceivedMinor ? <TotalLine label="Payments received to settle" value={`- ${fmt(member.paymentsReceivedMinor)}`} /> : null}
+      <TotalLine strong label={member.balanceMinor > 0 ? 'Gets back' : member.balanceMinor < 0 ? 'Owes' : 'Balance'} value={member.balanceMinor ? fmt(Math.abs(member.balanceMinor)) : 'Settled'} color={tone} />
+      <Text style={styles.muted}>{member.billCount === 1 ? 'In 1 bill' : `In ${member.billCount} bills`} of this group. Group total {fmt(breakdown.totalMinor)}.</Text>
+    </Card>
+    {position && !snapshot.group.is_archived && (position.owedMinor > 0 || position.oweMinor > 0) ? <PrimaryButton title={position.ambiguous ? `Review money with ${member.name}` : `Settle with ${member.name}`} onPress={() => navigation.navigate(position.ambiguous ? 'GroupReconcile' : 'GroupSettle', { groupId, personId: member.personId, currency: snapshot.currency })} /> : null}
+    {member.personId ? <SecondaryButton title={`Open ${member.name}'s People page`} onPress={() => navigation.navigate('PersonDetail', { personId: member.personId })} /> : null}
+    <SectionHeader title={you ? 'You owe' : `${member.name} owes`} />
+    {owes.length ? owes.map((debt) => <ListRow key={debt.to} card icon="arrow-up-circle-outline" iconTone="negative" title={nameOf(debt.to)} subtitle={debtSentence(debt, nameOf)} right={<MoneyText amount={debt.amountMinor} />} onPress={() => open(debt.to)} />)
+      : <Text style={styles.muted}>{you ? 'You owe' : `${member.name} owes`} nobody in this group.</Text>}
+    <SectionHeader title={you ? 'Owed to you' : `Owed to ${member.name}`} />
+    {owed.length ? owed.map((debt) => <ListRow key={debt.from} card icon="arrow-down-circle-outline" iconTone="positive" title={nameOf(debt.from)} subtitle={debtSentence(debt, nameOf)} right={<MoneyText amount={debt.amountMinor} />} onPress={() => open(debt.from)} />)
+      : <Text style={styles.muted}>Nobody owes {who} in this group.</Text>}
+    {withOthers ? <Text style={styles.muted}>Walleaf records only payments that involve you. If {you ? 'others' : member.name} settled with someone else outside the app, it is not shown here.</Text> : null}
+    {!breakdown.consistent ? <Text style={styles.muted}>{breakdown.unreadBills.length ? 'Some older bills could not be checked and are not counted.' : 'Some older records do not match their bills. Amounts with you follow your recorded balances.'}</Text> : null}
+    <SectionHeader title="Bill by bill" info="What each bill did. Paid minus share is what the bill puts them ahead (to get back) or behind (to pay). The lines below show who settles with whom for that bill alone." />
+    {bills.length ? bills.map((bill) => {
+      const own = bill.positions.find((row) => row.identity === identity)!;
+      const net = own.paidMinor - own.shareMinor;
+      return <Pressable key={bill.id} accessibilityRole="button" accessibilityLabel={`Open ${bill.title} details`} onPress={() => navigation.navigate('ActivityDetail', { kind: 'shared', sourceId: bill.id })}>
+        <Card>
+          <Text style={styles.body}>{bill.title}</Text>
+          <Text style={styles.muted}>{displayFullDate(bill.occurredOn)} | Bill total {fmt(bill.totalMinor)}</Text>
+          <Text style={styles.muted}>Paid {fmt(own.paidMinor)} | Share {fmt(own.shareMinor)}</Text>
+          <Text style={{ color: net > 0 ? colors.positive : net < 0 ? colors.negative : colors.text, fontWeight: '700', marginBottom: spacing.xs }}>{net > 0 ? `+ ${fmt(net)} to get back` : net < 0 ? `- ${fmt(-net)} to pay` : 'Even on this bill'}</Text>
+          {bill.routes.filter((r) => r.from === identity || r.to === identity).map((r) => <Text key={`${r.from}:${r.to}`} style={styles.muted}>{routeSentence(r, nameOf)} — {fmt(r.amountMinor)}</Text>)}
+        </Card>
+      </Pressable>;
+    }) : <Text style={styles.muted}>No bills in this group include {who} yet.</Text>}
+    {payments.length ? <>
+      <SectionHeader title="Payments recorded" />
+      {payments.map((payment) => <ListRow key={payment.id} card icon="cash-outline" iconTone={payment.to === identity ? 'positive' : 'negative'} title={payment.from === selfIdentity ? `You paid ${nameOf(payment.to)}` : `${nameOf(payment.from)} paid you`} subtitle={`${displayFullDate(payment.occurredOn)} | ${payment.title}`} right={<MoneyText amount={payment.amountMinor} />} onPress={() => navigation.navigate('ActivityDetail', { kind: 'person', sourceId: payment.id })} />)}
+    </> : null}
+    {offsets.length ? <>
+      <SectionHeader title="Offsets — no money moved" />
+      {offsets.map((offset) => <ListRow key={offset.id} card icon="git-compare-outline" title={you ? nameOf(offset.identity) : 'With you'} subtitle={`${offset.sourceTitle} against ${offset.targetTitle}`} right={<MoneyText amount={offset.amountMinor} />} />)}
+    </> : null}
     </CurrencyProvider>
   </FormScreen>;
 }
@@ -336,4 +462,12 @@ const styles = StyleSheet.create({
   body: { color: colors.text, fontWeight: '600', fontSize: 16, marginVertical: spacing.sm },
   muted: { color: colors.muted, marginBottom: spacing.sm },
   choice: { padding: spacing.md, marginBottom: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface },
+  tag: { alignItems: 'flex-end', marginLeft: spacing.sm },
+  tagLabel: { fontSize: 13, fontWeight: '600' },
+  tagAmount: { fontSize: 15, fontWeight: '700' },
+  line: { flexDirection: 'row', justifyContent: 'space-between', columnGap: spacing.md, paddingVertical: spacing.xs },
+  lineStrong: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: spacing.xs, paddingTop: spacing.sm, marginBottom: spacing.sm },
+  lineLabel: { color: colors.muted, flexShrink: 1 },
+  lineLabelStrong: { color: colors.text, fontWeight: '700' },
+  lineValue: { color: colors.text, fontWeight: '600' },
 });

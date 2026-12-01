@@ -733,6 +733,7 @@ export function ListRow({
   iconTone,
   iconColor,
   card = false,
+  titleLines = 1,
 }: {
   title: string;
   subtitle?: string;
@@ -746,6 +747,8 @@ export function ListRow({
   iconColor?: string;
   /** Full-width rounded card with margins (Transactions, Recent Activity) instead of a divider row. */
   card?: boolean;
+  /** Lines the title of a card row may wrap to, for sentences such as "Ali owes Sara". */
+  titleLines?: number;
 }) {
   if (card) {
     return (
@@ -761,7 +764,7 @@ export function ListRow({
       >
         {icon ? <RowIcon name={icon} tone={iconTone} color={iconColor} /> : null}
         <View style={styles.rowText}>
-          <Text numberOfLines={1} style={styles.body}>{title}</Text>
+          <Text numberOfLines={titleLines} style={styles.body}>{title}</Text>
           {subtitle ? <Text numberOfLines={preview ? 1 : 2} style={styles.muted}>{subtitle}</Text> : null}
         </View>
         {right}

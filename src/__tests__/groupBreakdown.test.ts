@@ -1,0 +1,260 @@
+/// <reference types="node" />
+import { DatabaseSync } from 'node:sqlite';
+import * as SQLite from 'expo-sqlite';
+import { act, createElement } from 'react';
+import { create, type ReactTestRenderer } from 'react-test-renderer';
+import { Text } from 'react-native';
+import { openAppDatabase, type AppDb } from '../database/database';
+import * as repo from '../database/repositories/repositories';
+import { GroupDetailScreen, GroupMemberScreen } from '../navigation/GroupScreens';
+import { ListRow, PrimaryButton, SecondaryButton } from '../components/common';
+import { buildGroupNetSettlement, readGroupSnapshot, saveGroupDetails, settleGroup } from '../services/groups/GroupService';
+import { buildGroupBreakdown, debtSentence, type GroupBreakdown } from '../services/groups/GroupBreakdown';
+import { saveSharedExpensePosting, type SharedExpensePostingInput } from '../services/sharedExpense/SharedExpenseService';
+import { calculatePersonBalance } from '../services/people/PeopleBalanceService';
+import { personIdentity } from '../services/split/SharedBillCalculation';
+import { addDays, todayLocal } from '../utils/date';
+import type { Account, Group, Person, PersonEntry } from '../types/models';
+
+const mockNavigation = { addListener: jest.fn(), isFocused: () => true, canGoBack: () => true, goBack: jest.fn(), navigate: jest.fn(), dispatch: jest.fn() };
+const mockDialog = { confirm: jest.fn(), showDialog: jest.fn(), showSuccess: jest.fn() };
+const mockData = { db: null as AppDb | null, repo, accounts: [] as Account[], people: [] as Person[], allPeople: [] as Person[], entries: [] as PersonEntry[], groups: [] as Group[], transactions: [], settings: { currency: 'PKR', week_start: 'MONDAY' }, refresh: jest.fn() };
+
+jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
+jest.mock('@react-navigation/native', () => ({ useNavigation: () => mockNavigation, useIsFocused: () => true }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+jest.mock('../hooks/useAppData', () => ({ useAppData: () => mockData }));
+jest.mock('../components/dialogs/AppDialogProvider', () => ({ useAppDialog: () => mockDialog }));
+jest.mock('../hooks/useConfirmOutflow', () => ({ useConfirmOutflow: () => jest.fn(), useConfirmActivityChange: () => jest.fn() }));
+
+const cashId = 'account_cash_default';
+let sqlite: DatabaseSync;
+let db: AppDb;
+let renderer: ReactTestRenderer | undefined;
+let groupId: string;
+let ali: string, sara: string, hamza: string;
+let counter = 0;
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  mockNavigation.addListener.mockReturnValue(() => {});
+  mockDialog.confirm.mockResolvedValue(true);
+  sqlite = new DatabaseSync(':memory:');
+  const adapter = {
+    execAsync: async (sql: string) => { sqlite.exec(sql); },
+    runAsync: async (sql: string, ...params: (string | number | null)[]) => sqlite.prepare(sql).run(...params),
+    getAllAsync: async (sql: string, ...params: (string | number | null)[]) => sqlite.prepare(sql).all(...params),
+    getFirstAsync: async (sql: string, ...params: (string | number | null)[]) => sqlite.prepare(sql).get(...params) ?? null,
+    withTransactionAsync: async (work: () => Promise<void>) => {
+      sqlite.exec('BEGIN');
+      try { await work(); sqlite.exec('COMMIT'); } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+    },
+    withExclusiveTransactionAsync: async (work: (txn: AppDb) => Promise<void>) => adapter.withTransactionAsync(() => work(db)),
+  };
+  db = adapter as unknown as AppDb;
+  jest.mocked(SQLite.openDatabaseAsync).mockResolvedValue(db);
+  await openAppDatabase();
+  ali = await repo.savePerson(db, 'Ali');
+  sara = await repo.savePerson(db, 'Sara');
+  hamza = await repo.savePerson(db, 'Hamza');
+  groupId = await saveGroupDetails(db, { name: 'Murree Trip', personIds: [ali, sara, hamza] });
+});
+
+afterEach(async () => {
+  if (renderer) await act(async () => renderer!.unmount());
+  renderer = undefined;
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  sqlite.close();
+});
+
+const you = { name: 'You', isSelf: true };
+const person = (id: string, name: string) => ({ name, personId: id, isSelf: false });
+
+/** Saves a bill, confirming any People balance that changes side, as the Split screen does. */
+async function post(input: Omit<SharedExpensePostingInput, 'categoryId' | 'accountId' | 'groupId'> & { accountId?: string }) {
+  const full = { categoryId: 'cat_expense_food', accountId: cashId, groupId, ...input } as SharedExpensePostingInput;
+  for (let tries = 0; ; tries++) {
+    try { return await saveSharedExpensePosting(db, full); } catch (reason) {
+      const match = /crossing for (\S+) at (-?\d+) minor units/.exec(reason instanceof Error ? reason.message : '');
+      if (!match || tries > 4) throw reason;
+      full.crossingConfirmations = { ...full.crossingConfirmations, [match[1]]: Number(match[2]) };
+    }
+  }
+}
+
+/**
+ * Hotel (You paid, old single-payer bill), Dinner (Ali paid), Fuel (Sara and
+ * Hamza both paid) and Snacks (Hamza paid for Ali and Sara only; You not in it).
+ */
+async function trip() {
+  await post({ title: 'Hotel', totalAmountMinor: 1200000, occurredOn: addDays(todayLocal(), -3), payerIsSelf: true,
+    shares: [{ ...you, shareMinor: 300000 }, { ...person(ali, 'Ali'), shareMinor: 300000 }, { ...person(sara, 'Sara'), shareMinor: 300000 }, { ...person(hamza, 'Hamza'), shareMinor: 300000 }] });
+  await post({ title: 'Dinner', totalAmountMinor: 600000, occurredOn: addDays(todayLocal(), -2), payerIsSelf: false, payerPersonId: ali,
+    shares: [{ ...you, shareMinor: 200000 }, { ...person(ali, 'Ali'), shareMinor: 200000 }, { ...person(sara, 'Sara'), shareMinor: 200000 }] });
+  await post({ title: 'Fuel', totalAmountMinor: 900000, occurredOn: addDays(todayLocal(), -1), payerIsSelf: false, payerPersonId: sara,
+    shares: [{ ...you, shareMinor: 225000 }, { ...person(ali, 'Ali'), shareMinor: 225000 }, { ...person(sara, 'Sara'), shareMinor: 225000 }, { ...person(hamza, 'Hamza'), shareMinor: 225000 }],
+    editor: { method: 'Equal', values: ['', '', '', ''] }, payers: [{ identity: personIdentity(sara), paidMinor: 500000 }, { identity: personIdentity(hamza), paidMinor: 400000 }] });
+  await post({ title: 'Snacks', totalAmountMinor: 100000, occurredOn: todayLocal(), payerIsSelf: false, payerPersonId: hamza,
+    shares: [{ ...person(ali, 'Ali'), shareMinor: 50000 }, { ...person(sara, 'Sara'), shareMinor: 50000 }],
+    editor: { method: 'Equal', values: ['', ''] }, payers: [{ identity: personIdentity(hamza), paidMinor: 100000 }] });
+}
+
+async function breakdown(currency?: string) {
+  return buildGroupBreakdown(await readGroupSnapshot(db, groupId, currency), await repo.listAllPeople(db));
+}
+const totals = (value: GroupBreakdown) => Object.fromEntries(value.members.map((m) => [m.name, { paid: m.paidMinor, share: m.shareMinor, made: m.paymentsMadeMinor, received: m.paymentsReceivedMinor, balance: m.balanceMinor }]));
+const sentences = (value: GroupBreakdown) => value.debts.map((debt) => [debtSentence(debt, (id) => value.members.find((m) => m.identity === id)!.name), debt.amountMinor]);
+
+async function payAli(amountMinor: number) {
+  const snapshot = await readGroupSnapshot(db, groupId);
+  const hotel = snapshot.targets.find((target) => target.person_id === ali && target.expense_title === 'Hotel')!;
+  const balance = calculatePersonBalance((await repo.listPersonEntries(db)).filter((entry) => entry.person_id === ali));
+  await settleGroup(db, { requestId: `request_${++counter}`, groupId, personId: ali, accountId: cashId, occurredOn: todayLocal(), targets: [{ targetEntryId: hotel.id, amountMinor }], expectedRevision: snapshot.revision, expectedBalanceMinor: balance });
+}
+
+test('every member gets paid, spent and balance totals, and who owes who adds up across all bill kinds', async () => {
+  await trip();
+  await payAli(60000);
+  const value = await breakdown();
+  expect(value.totalMinor).toBe(2800000);
+  expect(value.unreadBills).toEqual([]);
+  expect(value.consistent).toBe(true);
+  expect(value.members.map((m) => m.name)).toEqual(['You', 'Ali', 'Hamza', 'Sara']);
+  expect(totals(value)).toEqual({
+    You: { paid: 1200000, share: 725000, made: 0, received: 60000, balance: 415000 },
+    Ali: { paid: 600000, share: 775000, made: 60000, received: 0, balance: -115000 },
+    Sara: { paid: 500000, share: 775000, made: 0, received: 0, balance: -275000 },
+    Hamza: { paid: 500000, share: 525000, made: 0, received: 0, balance: -25000 },
+  });
+  expect(sentences(value)).toEqual([
+    ['Sara owes you', 250000],
+    ['Hamza owes you', 125000],
+    ['Ali owes Hamza', 50000],
+    ['Sara owes Hamza', 50000],
+    ['Ali owes you', 40000],
+    ['Ali owes Sara', 25000],
+  ]);
+  expect(value.members.reduce((sum, m) => sum + m.balanceMinor, 0)).toBe(0);
+  expect(value.payments).toMatchObject([{ from: personIdentity(ali), to: 'SELF', amountMinor: 60000 }]);
+  // The amounts with you are exactly the ones Settle works from.
+  const snapshot = await readGroupSnapshot(db, groupId);
+  for (const position of snapshot.positions) {
+    const debt = value.debts.find((d) => [d.from, d.to].includes(personIdentity(position.personId)) && [d.from, d.to].includes('SELF'));
+    expect(debt ? (debt.to === 'SELF' ? debt.amountMinor : -debt.amountMinor) : 0).toBe(position.balanceMinor);
+  }
+  const fuel = value.bills.find((bill) => bill.title === 'Fuel')!;
+  expect(fuel.positions.find((p) => p.identity === personIdentity(hamza))).toEqual({ identity: personIdentity(hamza), paidMinor: 400000, shareMinor: 225000 });
+});
+
+test('a net settlement with an offset clears the pair with you without changing anyone else', async () => {
+  await trip();
+  const snapshot = await readGroupSnapshot(db, groupId);
+  const plan = buildGroupNetSettlement(snapshot.targets, ali, 100000);
+  const balance = calculatePersonBalance((await repo.listPersonEntries(db)).filter((entry) => entry.person_id === ali));
+  await settleGroup(db, { requestId: 'net', groupId, personId: ali, accountId: cashId, occurredOn: todayLocal(), targets: plan.targets, offsets: plan.offsets, nettingConfirmed: true, expectedRevision: snapshot.revision, expectedBalanceMinor: balance });
+  const value = await breakdown();
+  expect(value.consistent).toBe(true);
+  expect(value.debts.some((d) => d.from === personIdentity(ali) && d.to === 'SELF')).toBe(false);
+  expect(totals(value).Ali).toEqual({ paid: 600000, share: 775000, made: 100000, received: 0, balance: -75000 });
+  expect(value.offsets).toMatchObject([{ identity: personIdentity(ali), amountMinor: 200000 }]);
+  expect(sentences(value)).toContainEqual(['Ali owes Sara', 25000]);
+});
+
+test('bills in another currency are never added in', async () => {
+  await trip();
+  await repo.createAccount(db, { name: 'Cash', type: 'CASH', opening_balance_minor: 50000, currency: 'USD' });
+  const usdId = (await repo.listAccounts(db)).find((account) => account.currency === 'USD')!.id;
+  await post({ title: 'Museum', totalAmountMinor: 4000, accountId: usdId, occurredOn: todayLocal(), payerIsSelf: true, shares: [{ ...you, shareMinor: 2000 }, { ...person(ali, 'Ali'), shareMinor: 2000 }] });
+  expect((await breakdown('PKR')).totalMinor).toBe(2800000);
+  const usd = await breakdown('USD');
+  expect(usd.currency).toBe('USD');
+  expect(usd.totalMinor).toBe(4000);
+  expect(sentences(usd)).toEqual([['Ali owes you', 2000]]);
+  expect(totals(usd).Sara).toEqual({ paid: 0, share: 0, made: 0, received: 0, balance: 0 });
+});
+
+test('a bill whose saved details cannot be checked is left out and flagged, not guessed', async () => {
+  await trip();
+  const snapshot = await readGroupSnapshot(db, groupId);
+  const broken = { ...snapshot, expenses: snapshot.expenses.map((e) => e.title === 'Snacks' ? { ...e, split_definition: '{"version":2}' } : e) };
+  const value = buildGroupBreakdown(broken);
+  expect(value.unreadBills.map((bill) => bill.title)).toEqual(['Snacks']);
+  expect(value.consistent).toBe(false);
+  expect(value.debts.some((d) => d.to === personIdentity(hamza) && d.from !== 'SELF')).toBe(false);
+});
+
+const allText = () => renderer!.root.findAllByType(Text).map((node) => [node.props.children].flat().join('')).join(' | ');
+const row = (title: string) => renderer!.root.findAllByType(ListRow).find((node) => node.props.title === title)!;
+async function render(Component: any, params: Record<string, unknown>) {
+  mockData.db = db;
+  mockData.accounts = await repo.listAccounts(db);
+  mockData.allPeople = await repo.listAllPeople(db);
+  mockData.people = await repo.listPeople(db);
+  mockData.entries = await repo.listPersonEntries(db);
+  mockData.groups = await repo.listGroups(db);
+  await act(async () => { renderer = create(createElement(Component, { navigation: mockNavigation, route: { params } })); });
+}
+
+test('group page lists everyone with totals and who owes who, and opens a person page on tap', async () => {
+  await trip();
+  await render(GroupDetailScreen, { groupId });
+  const text = allText();
+  expect(text).toContain("Everyone's totals");
+  expect(text).toContain('Who owes who');
+  expect(row('Sara').props.subtitle).toBe('Spent Rs. 7,750\nPaid Rs. 5,000');
+  expect(row('Ali owes Sara').props.right.props.amount).toBe(25000);
+  expect(row('Ali owes Sara').props.titleLines).toBe(2);
+  expect(row('Ali owes Hamza')).toBeDefined();
+  await act(async () => row('Hamza').props.onPress());
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('GroupMember', { groupId, identity: personIdentity(hamza), currency: 'PKR' });
+  await act(async () => renderer!.root.findAll((node) => node.props.accessibilityLabel === 'Open Ali in this group' && !!node.props.onPress)[0].props.onPress());
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('GroupMember', { groupId, identity: personIdentity(ali), currency: 'PKR' });
+});
+
+test('person page shows their totals, how they add up, who they owe, and every bill behind it', async () => {
+  await trip();
+  await payAli(60000);
+  await render(GroupMemberScreen, { groupId, identity: personIdentity(ali), currency: 'PKR' });
+  const text = allText();
+  expect(text).toContain('Ali owes');
+  expect(text).toContain('Paid for bills | Rs. 6,000');
+  expect(text).toContain('Their share of bills | - Rs. 7,750');
+  expect(text).toContain('Payments made to settle | + Rs. 600');
+  expect(text).toContain('Owes | Rs. 1,150');
+  expect(row('Hamza').props.subtitle).toBe('Ali owes Hamza');
+  expect(row('You').props.right.props.amount).toBe(40000);
+  expect(row('Sara').props.right.props.amount).toBe(25000);
+  expect(text).toContain('Nobody owes Ali in this group.');
+  expect(text).toContain('Ali pays Sara — Rs. 2,250');
+  expect(text).toContain('You pay Ali — Rs. 2,000');
+  expect(text).toContain('Ali paid you');
+  expect(text).toContain('Walleaf records only payments that involve you');
+  await act(async () => row('Hamza').props.onPress());
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('GroupMember', { groupId, identity: personIdentity(hamza), currency: 'PKR' });
+  await act(async () => renderer!.root.findAllByType(PrimaryButton).find((node) => node.props.title === 'Settle with Ali')!.props.onPress());
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('GroupSettle', { groupId, personId: ali, currency: 'PKR' });
+  await act(async () => renderer!.root.findAllByType(SecondaryButton).find((node) => node.props.title === "Open Ali's People page")!.props.onPress());
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('PersonDetail', { personId: ali });
+});
+
+test('your own page shows what you get back and from whom', async () => {
+  await trip();
+  await render(GroupMemberScreen, { groupId, identity: 'SELF', currency: 'PKR' });
+  const text = allText();
+  expect(text).toContain('You get back');
+  expect(text).toContain('You paid for bills | Rs. 12,000');
+  expect(text).toContain('Your share of bills | - Rs. 7,250');
+  expect(text).toContain('Gets back | Rs. 4,750');
+  expect(text).toContain('You owe nobody in this group.');
+  expect(row('Sara').props.right.props.amount).toBe(250000);
+  expect(row('Ali').props.right.props.amount).toBe(100000);
+  expect(row('Hamza').props.right.props.amount).toBe(125000);
+  expect(renderer!.root.findAllByType(PrimaryButton).length).toBe(0);
+});
+
+test('a group with nothing yet shows everyone settled', async () => {
+  await render(GroupDetailScreen, { groupId });
+  expect(allText()).toContain('Everyone is settled up in this group.');
+  expect(row('You').props.subtitle).toBe('Spent Rs. 0\nPaid Rs. 0');
+});

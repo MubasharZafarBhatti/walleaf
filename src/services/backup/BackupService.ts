@@ -50,7 +50,7 @@ export class BackupService {
       const filter = table === 'app_settings' ? " WHERE key NOT IN ('local_backup_restored', 'notifications_last_response')" : '';
       data[table] = await db.getAllAsync<BackupRow>(`SELECT * FROM "${table}"${filter} ORDER BY ${order}`);
     }
-    return { app: BACKUP_APP, backupVersion: BACKUP_VERSION, schemaVersion: BACKUP_SCHEMA_VERSION, appVersion: '1.1.0', createdAt, data };
+    return { app: BACKUP_APP, backupVersion: BACKUP_VERSION, schemaVersion: BACKUP_SCHEMA_VERSION, appVersion: '1.2.0', createdAt, data };
   }
 
   private async insert(db: AppDb, backup: Backup, columns: BackupColumns) {
