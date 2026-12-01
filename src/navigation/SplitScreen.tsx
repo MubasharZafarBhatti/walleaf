@@ -64,6 +64,8 @@ export function SplitScreen({ navigation, route }: any) {
   const [participants, setParticipants] = useState<SplitParticipantInput[]>(() => source?.shares.map(share => ({ key: share.isSelf ? 'SELF' : personIdentity(share.personId!), name: share.isSelf ? 'You' : allPeople.find(person => person.id === share.personId)?.name ?? share.name, isSelf: share.isSelf, personId: share.personId ?? undefined })) ?? (selfIsCurrentMember ? [{ key: 'SELF', name: 'You', isSelf: true }] : groupPeople.map(person => ({ key: personIdentity(person.id), name: person.name, personId: person.id, isSelf: false }))));
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(participants.map((participant, index) => [participant.key, source?.editor?.values[index] ?? (original ? minorUnitsToMoney(source!.shares[index].shareMinor) : '')])));
   const [customizing, setCustomizing] = useState(!!source?.customUserSettlement);
+  // Everyone settles through this person: a saved bill's own, or the group's for a new bill.
+  const [collector, setCollector] = useState<string>(source?.collector ?? (original ? '' : route.params?.collector ?? ''));
   const [customValues, setCustomValues] = useState<Record<string, string>>(Object.fromEntries(source?.customUserSettlement?.map(row => [row.identity, minorUnitsToMoney(row.amountMinor)]) ?? []));
   const [newPersonName, setNewPersonName] = useState('');
   const [stagedIds, setStagedIds] = useState(new Set<string>());
@@ -80,7 +82,7 @@ export function SplitScreen({ navigation, route }: any) {
   const lockedCurrency = original ? accountCurrency.get(original.split.account_id) : undefined;
   const currency = lockedCurrency ?? (payerUsesAccount() ? paidFromCurrency : undefined) ?? billCurrency;
   const fmt = (value: number) => formatMoney(value, currency);
-  const snapshot = JSON.stringify([amount, title, date, accountId, billCurrency, categoryId, payerId, payerMode, payerIds, paidValues, method, common, participants, values, customizing, customValues]);
+  const snapshot = JSON.stringify([amount, title, date, accountId, billCurrency, categoryId, payerId, payerMode, payerIds, paidValues, method, common, participants, values, customizing, customValues, collector]);
   const [baseline] = useState(snapshot);
   const dirty = useDirtyForm(snapshot !== baseline || !!newPersonName.trim(), form.isSaving);
   const totalMinor = moneyToMinorUnits(amount);
@@ -97,7 +99,7 @@ export function SplitScreen({ navigation, route }: any) {
   const userPaid = payers.find(row => row.identity === 'SELF')?.paidMinor ?? 0;
   let suggested: SharedBillResult | undefined;
   let calculationError = '';
-  try { suggested = calculateSharedBill({ totalMinor, method, participants, values, commonCostMinor: commonMinor, payers }); }
+  try { suggested = calculateSharedBill({ totalMinor, method, participants, values, commonCostMinor: commonMinor, payers, ...(collector ? { collector } : {}) }); }
   catch (error) { calculationError = error instanceof Error ? error.message : 'Check the bill amounts.'; }
   if (Number.isSafeInteger(totalMinor) && totalMinor > 0) {
     if (!Number.isSafeInteger(commonMinor) || commonMinor < 0) calculationError = 'Enter a valid combined cost of zero or more.';
@@ -118,6 +120,13 @@ export function SplitScreen({ navigation, route }: any) {
   const canSave = !!db && !!preview && !!categoryId && !!inputDateToDateKey(date) && (userPaid === 0 || activeAccount) && (payerMode === 'one' ? payerChoices.some(row => row.id === payerId) : payerIds.length > 1 && payerIds.every(id => payerChoices.some(row => row.id === id)));
   const warn = (titleText: string, message: string) => showDialog({ title: titleText, message });
   const resetCustom = () => { setCustomizing(false); setCustomValues({}); };
+  const collectorChoices: string[][] = [['', 'No collector']];
+  const addCollectorChoice = (id: string) => { if (id && !collectorChoices.some(([existing]) => existing === id)) collectorChoices.push([id, id === 'SELF' ? 'You' : label(id)]); };
+  if (selfIsCurrentMember || participants.some(row => row.isSelf) || payers.some(row => row.identity === 'SELF')) addCollectorChoice('SELF');
+  for (const row of participants) addCollectorChoice(row.key);
+  for (const row of payers) addCollectorChoice(row.identity);
+  if (group) for (const person of groupPeople) addCollectorChoice(personIdentity(person.id));
+  addCollectorChoice(collector);
   function chooseMethod(next: SplitMethod) {
     if (form.isSaving() || next === method) return;
     setMethod(next); setCommon(''); resetCustom();
@@ -146,11 +155,11 @@ export function SplitScreen({ navigation, route }: any) {
     if (!db || !preview || !canSave) return;
     try {
       const occurredOn = inputDateToDateKey(date)!;
-      const modern = payerMode === 'multiple' || commonMinor > 0 || customizing || !!source?.payers;
+      const modern = payerMode === 'multiple' || commonMinor > 0 || customizing || !!collector || !!source?.payers;
       const input: SharedExpensePostingInput = { splitGroupId: original?.split.id, title: title.trim() || 'Split expense', totalAmountMinor: totalMinor, categoryId: categoryId!, accountId: userPaid > 0 ? accountId! : original?.split.account_id ?? recordAccountFor(currency) ?? '', occurredOn, groupId: groupId ?? null,
         payerPersonId: payerId === 'SELF' ? null : payerId.slice(7), payerName: label(payerId), payerIsSelf: payerId === 'SELF', shares: preview.shares,
         editor: { method, values: participants.map(row => method === 'Equal' ? '' : values[row.key] ?? ''), commonCostMinor: commonMinor },
-        ...(modern ? { payers, customUserSettlement: customizing ? customRows : undefined } : {}) };
+        ...(modern ? { payers, customUserSettlement: customizing ? customRows : undefined, ...(collector ? { collector } : {}) } : {}) };
       const plan = await previewSharedExpensePosting(db, input);
       const crossingConfirmations: Record<string, number> = {};
       for (const crossing of plan.crossings ?? []) {
@@ -172,6 +181,7 @@ export function SplitScreen({ navigation, route }: any) {
             const actualId = await repo.savePerson(transactionalDb, participant.name);
             input.shares = input.shares.map(share => share.personId === participant.personId ? { ...share, personId: actualId } : share);
             if (input.customUserSettlement) input.customUserSettlement = input.customUserSettlement.map(row => row.identity === participant.key ? { ...row, identity: personIdentity(actualId) } : row);
+            if (input.collector === participant.key) input.collector = personIdentity(actualId);
           }
           await saveSharedExpensePosting(transactionalDb, input);
         });
@@ -196,6 +206,7 @@ export function SplitScreen({ navigation, route }: any) {
       <Text>Remaining to assign: {fmt(Number.isSafeInteger(paidTotal) && Number.isSafeInteger(totalMinor) ? totalMinor - paidTotal : 0)}</Text>
       {Number.isSafeInteger(paidTotal) && Number.isSafeInteger(totalMinor) && paidTotal !== totalMinor ? <Text style={styles.error}>{paidTotal < totalMinor ? `${fmt(totalMinor - paidTotal)} still needs to be assigned.` : `Payer contributions exceed the bill by ${fmt(paidTotal - totalMinor)}.`}</Text> : null}
     </>}
+    {payerMode === 'multiple' || collector ? <Picker label="Collector" value={collector} setValue={id => { if (form.isSaving()) return; setCollector(id); resetCustom(); }} rows={collectorChoices} /> : null}
     {userPaid > 0 ? <Picker label="Paid from account" value={accountId} setValue={setAccountId} rows={accounts.filter(account => !account.is_archived && (!lockedCurrency || account.currency === lockedCurrency)).map(account => [account.id, accountLabel(account)])} />
       : !original && currencies.length > 1 && !payerUsesAccount() ? <Picker label="Bill currency" info="Someone else paid, so choose the currency of the bill. Shares and balances use it; nothing is converted." value={billCurrency} setValue={setBillCurrency} rows={currencyRows.filter(([code]) => currencies.includes(code))} /> : null}
     <TextField label="Date" placeholder="DD-MM-YYYY" value={date} onChangeText={setDate} />
@@ -208,7 +219,7 @@ export function SplitScreen({ navigation, route }: any) {
     {method !== 'Equal' ? participants.map(participant => <TextField key={`${method}:${participant.key}`} money={method === 'Exact'} label={`${participantLabel(participant)} ${method === 'Exact' ? 'amount' : method === 'Percentage' ? 'percentage' : 'shares'}`} placeholder={method === 'Exact' ? '0.00' : method === 'Percentage' ? '0%' : '1'} keyboardType="decimal-pad" value={values[participant.key] ?? ''} onChangeText={value => setValues(current => ({ ...current, [participant.key]: value }))} />) : null}
     {method === 'Exact' ? <><TextField money label="Combined / common cost" info="Use this for shared delivery, tip, drinks, or another cost everyone shares." value={common} onChangeText={setCommon} placeholder="0.00" keyboardType="decimal-pad" /><Text>Individual subtotal: {fmt(Number.isSafeInteger(result.allocatedMinor) && Number.isSafeInteger(commonMinor) ? result.allocatedMinor - commonMinor : 0)}</Text><Text>Combined cost: {fmt(Number.isSafeInteger(commonMinor) ? commonMinor : 0)}</Text><Text>Total allocated: {fmt(result.allocatedMinor)} / {fmt(Number.isSafeInteger(totalMinor) ? totalMinor : 0)}</Text><Text>Remaining: {fmt(Number.isSafeInteger(result.remainingMinor) ? result.remainingMinor : 0)}</Text></> : <Text style={styles.muted}>{method === 'Percentage' ? `Total: ${Math.round(Number(result.enteredTotal) * 100) / 100}% | Remaining: ${Math.round((100 - Number(result.enteredTotal)) * 100) / 100}%` : method === 'Shares' ? `Total shares: ${result.enteredTotal}` : ''}</Text>}
     {calculationError ? <Text style={styles.error}>{calculationError}</Text> : null}
-    {suggested && (counterparties.length > 1 || customizing) ? <>
+    {suggested && !collector && (counterparties.length > 1 || customizing) ? <>
       <SecondaryButton title="Use suggested settlement" disabled={form.saving || !customizing} onPress={resetCustom} />
       {!customizing ? <SecondaryButton title="Customize my settlement" disabled={form.saving} onPress={() => { setCustomizing(true); setCustomValues(Object.fromEntries(counterparties.map(row => [row.identity, minorUnitsToMoney(suggested!.routes.filter(route => suggested!.userNetMinor < 0 ? route.from === 'SELF' && route.to === row.identity : route.to === 'SELF' && route.from === row.identity).reduce((sum, route) => sum + route.amountMinor, 0))]))); }} /> : <>
         <SectionHeader title="Customize my settlement" /><Text>{suggested.userNetMinor < 0 ? 'You still need to pay' : 'You should receive'} {fmt(Math.abs(suggested.userNetMinor))}.</Text>
@@ -216,7 +227,7 @@ export function SplitScreen({ navigation, route }: any) {
         <Text>Assigned: {fmt(Number.isSafeInteger(assigned) ? assigned : 0)} / {fmt(Math.abs(suggested.userNetMinor))}</Text><Text>Remaining: {fmt(Number.isSafeInteger(assigned) ? Math.abs(suggested.userNetMinor) - assigned : Math.abs(suggested.userNetMinor))}</Text>
       </>}
     </> : null}
-    {preview ? <Card><SharedBillSummary result={preview} totalMinor={totalMinor} payers={payers} participants={participants} method={method} values={values} label={label} fmt={fmt} accountName={(() => { const paidFrom = accounts.find(account => account.id === accountId); return paidFrom ? accountLabel(paidFrom) : undefined; })()} /></Card> : null}
+    {preview ? <Card><SharedBillSummary result={preview} totalMinor={totalMinor} payers={payers} participants={participants} method={method} values={values} label={label} fmt={fmt} collector={collector || undefined} accountName={(() => { const paidFrom = accounts.find(account => account.id === accountId); return paidFrom ? accountLabel(paidFrom) : undefined; })()} /></Card> : null}
     <PrimaryButton title="Confirm & Save" onPress={save} disabled={!canSave || (!!original && snapshot === baseline)} saving={form.saving} />
   </FormScreen>;
 }

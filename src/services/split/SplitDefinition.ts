@@ -46,6 +46,8 @@ export type SharedDefinition = {
   participants: { identity: string; value: string; shareMinor: number }[];
   payers: Contribution[]; routes: SettlementRoute[]; customUserSettlement: UserAllocation[] | null;
   classifications: { identity: string; balanceBeforeMinor: number; type: PersonEntryType }[];
+  /** Present only when everyone settles through one person ('SELF' or 'PERSON:<id>'). */
+  collector?: string;
 };
 export function userRoutes(routes: SettlementRoute[]) {
   return routes.filter((route) => route.from === selfIdentity || route.to === selfIdentity).map((route) => ({
@@ -54,10 +56,10 @@ export function userRoutes(routes: SettlementRoute[]) {
     amountMinor: route.amountMinor,
   }));
 }
-export function createSharedDefinition(totalMinor: number, shares: Share[], editor: SplitEditorInput, payers: Contribution[], customUserSettlement?: UserAllocation[], balances: Record<string, number> = {}) {
+export function createSharedDefinition(totalMinor: number, shares: Share[], editor: SplitEditorInput, payers: Contribution[], customUserSettlement?: UserAllocation[], balances: Record<string, number> = {}, collector?: string) {
   if (!['Equal', 'Exact', 'Percentage', 'Shares'].includes(editor.method) || editor.values.length !== shares.length || editor.values.some((value) => typeof value !== 'string' || value.length > 256) || (editor.method === 'Equal' && editor.values.some((value) => value !== ''))) throw new Error('Invalid shared split inputs.');
   const participants = shares.map((share) => ({ ...share, key: stableIdentity({ ...share, personId: share.personId ?? undefined }), personId: share.personId ?? undefined }));
-  const result = calculateSharedBill({ totalMinor, method: editor.method, participants, values: Object.fromEntries(participants.map((participant, index) => [participant.key, editor.values[index]])), commonCostMinor: editor.commonCostMinor ?? 0, payers, customUserSettlement });
+  const result = calculateSharedBill({ totalMinor, method: editor.method, participants, values: Object.fromEntries(participants.map((participant, index) => [participant.key, editor.values[index]])), commonCostMinor: editor.commonCostMinor ?? 0, payers, customUserSettlement, collector });
   if (result.shares.some((share, index) => share.shareMinor !== shares[index].shareMinor)) throw new Error('Consumption inputs do not match final saved shares.');
   const definition: SharedDefinition = { version: 2, method: editor.method, commonCostMinor: editor.commonCostMinor ?? 0,
     participants: participants.map((participant, index) => ({ identity: participant.key, value: editor.method === 'Equal' ? '' : editor.values[index].replace(/,/g, ''), shareMinor: result.shares[index].shareMinor })),
@@ -70,6 +72,8 @@ export function createSharedDefinition(totalMinor: number, shares: Share[], edit
       if (!Number.isSafeInteger(resolved.nextBalance)) throw new Error('People classification is outside the supported range.');
       return { identity: route.identity, balanceBeforeMinor, type: resolved.type };
     }),
+    // Older bills have no collector key at all, so their saved text never changes.
+    ...(collector !== undefined ? { collector } : {}),
   };
   return { definition, result };
 }
@@ -78,7 +82,8 @@ function keys(value: unknown, expected: string): asserts value is Record<string,
 }
 export function decodeSharedDefinition(text: string, totalMinor: number, rows: SplitParticipant[]): SharedDefinition {
   const value = JSON.parse(text) as SharedDefinition;
-  keys(value, 'classifications,commonCostMinor,customUserSettlement,method,participants,payers,routes,version');
+  keys(value, `classifications,${value && typeof value === 'object' && 'collector' in value ? 'collector,' : ''}commonCostMinor,customUserSettlement,method,participants,payers,routes,version`);
+  if (value.collector !== undefined && typeof value.collector !== 'string') throw new Error('Invalid shared collector metadata.');
   if (!Number.isSafeInteger(value.commonCostMinor) || value.commonCostMinor < 0) throw new Error('Invalid shared common cost metadata.');
   if (value.version !== 2 || !Array.isArray(value.participants) || value.participants.length !== rows.length || !Array.isArray(value.payers) || !Array.isArray(value.routes) || !Array.isArray(value.classifications) || (value.customUserSettlement !== null && !Array.isArray(value.customUserSettlement))) throw new Error('Invalid shared metadata.');
   const identities = new Set<string>();
@@ -99,7 +104,7 @@ export function decodeSharedDefinition(text: string, totalMinor: number, rows: S
     if (typeof classification.identity !== 'string' || Object.hasOwn(balances, classification.identity) || !Number.isSafeInteger(classification.balanceBeforeMinor)) throw new Error('Invalid People classification metadata.');
     balances[classification.identity] = classification.balanceBeforeMinor;
   }
-  const { definition } = createSharedDefinition(totalMinor, shares, { method: value.method, values: value.participants.map((item) => item.value), commonCostMinor: value.commonCostMinor }, value.payers, value.customUserSettlement ?? undefined, balances);
+  const { definition } = createSharedDefinition(totalMinor, shares, { method: value.method, values: value.participants.map((item) => item.value), commonCostMinor: value.commonCostMinor }, value.payers, value.customUserSettlement ?? undefined, balances, value.collector);
   if (JSON.stringify(definition.routes) !== JSON.stringify(value.routes) || JSON.stringify(definition.classifications) !== JSON.stringify(value.classifications)) throw new Error('Shared settlement or classification metadata does not match canonical math.');
   return value;
 }

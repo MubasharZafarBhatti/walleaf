@@ -12,10 +12,10 @@ export function billPositionText(net: number, fmt: (amount: number) => string) {
 }
 
 /** Presentation only: all shares, common amounts, positions and routes are canonical output. */
-export function SharedBillSummary({ result, totalMinor, payers, participants, method, values, label, fmt, accountName, historical = false }: {
+export function SharedBillSummary({ result, totalMinor, payers, participants, method, values, label, fmt, accountName, historical = false, collector }: {
   result: SharedBillResult; totalMinor: number; payers: Contribution[]; participants: SplitParticipantInput[];
   method: SplitMethod; values: Record<string, string>; label: (id: string) => string; fmt: (amount: number) => string;
-  accountName?: string; historical?: boolean;
+  accountName?: string; historical?: boolean; collector?: string;
 }) {
   return <View style={styles.sections}>
     {!historical ? <><Text style={styles.heading}>Full bill</Text><Text>{fmt(totalMinor)}</Text></> : null}
@@ -31,6 +31,7 @@ export function SharedBillSummary({ result, totalMinor, payers, participants, me
       {method === 'Exact' && result.commonAllocations.some(amount => amount > 0) ? <Text style={styles.muted}>Individual {fmt(moneyToMinorUnits(values[participants[index].key]))} | Common {fmt(result.commonAllocations[index])} | Total {fmt(share.shareMinor)}</Text> : null}
     </View>)}
     <LabelWithInfo label={historical ? 'Settlement plan' : 'Suggested settlement'} info={historical ? 'Who should pay whom on the original bill. Later payments and confirmed offsets are shown in Group settlements. This plan does not record a payment.' : 'Who should pay whom. This plan does not record a payment.'} textStyle={styles.heading} />
+    {collector ? <Text style={styles.muted}>{collector === 'SELF' ? 'You collect' : `${label(collector)} collects`} from everyone who owes and {collector === 'SELF' ? 'pay' : 'pays'} back everyone who paid extra.</Text> : null}
     {result.routes.length ? result.routes.map((route, index) => <Text key={`${route.from}:${route.to}:${index}`}>{label(route.from)} {route.from === 'SELF' ? 'pay' : 'pays'} {label(route.to)} — {fmt(route.amountMinor)}</Text>) : <Text>No payment is needed for this bill.</Text>}
   </View>;
 }

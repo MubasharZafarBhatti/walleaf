@@ -12,6 +12,7 @@ import { useSubmitGuard } from '../hooks/useSubmitGuard';
 import { useConfirmOutflow } from '../hooks/useConfirmOutflow';
 import { archiveGroup, buildGroupNetSettlement, groupPersonLedger, groupPositionLabel, readGroupSnapshot, reconcileAllocation, restoreGroup, saveGroupDetails, setAllocationUnrelated, settleGroup, type GroupSnapshot } from '../services/groups/GroupService';
 import { buildGroupBreakdown, routeSentence, type GroupBreakdown, type GroupMemberTotals } from '../services/groups/GroupBreakdown';
+import { previewGroupCollector, setGroupCollector } from '../services/groups/GroupCollector';
 import { personIdentity, selfIdentity } from '../services/split/SharedBillCalculation';
 import { readPersonSnapshot } from '../services/people/PersonService';
 import { buildBalanceCrossingMessage, resolvePeopleAction } from '../services/people/PeopleBalanceService';
@@ -67,7 +68,7 @@ function BalanceTag({ amountMinor, fmt }: { amountMinor: number; fmt: (amount: n
   </View>;
 }
 
-function GroupTotals({ breakdown, fmt, onOpen }: { breakdown: GroupBreakdown | null; fmt: (amount: number) => string; onOpen: (identity: string) => void }) {
+function GroupTotals({ breakdown, fmt, onOpen, collectorRows, onCollector }: { breakdown: GroupBreakdown | null; fmt: (amount: number) => string; onOpen: (identity: string) => void; collectorRows?: string[][]; onCollector?: (value: string) => void }) {
   if (!breakdown) return <Text style={styles.muted}>Totals for this group could not be worked out.</Text>;
   const nameOf = (identity: string) => breakdown.members.find((member) => member.identity === identity)?.name ?? 'Unavailable person';
   return <>
@@ -76,6 +77,8 @@ function GroupTotals({ breakdown, fmt, onOpen }: { breakdown: GroupBreakdown | n
       title={member.name} subtitle={`Spent ${fmt(member.shareMinor)}\nPaid ${fmt(member.paidMinor)}${member.isMember ? '' : ' | Not in the group now'}`}
       right={<BalanceTag amountMinor={member.balanceMinor} fmt={fmt} />} onPress={() => onOpen(member.identity)} />)}
     <SectionHeader title="Who pays who" />
+    {collectorRows && onCollector ? <Picker label="Collector" value={breakdown.collector.mixed ? 'MIXED' : breakdown.collector.identity ?? ''} setValue={onCollector}
+      rows={[...(breakdown.collector.mixed ? [['MIXED', 'Different on some bills']] : []), ['', 'No collector'], ...collectorRows]} /> : null}
     {breakdown.fewestPayments.length ? breakdown.fewestPayments.map((debt) => <ListRow key={`${debt.from}:${debt.to}`} card icon="arrow-forward-circle-outline" iconTone={debt.from === selfIdentity ? 'negative' : debt.to === selfIdentity ? 'positive' : 'neutral'}
       title={routeSentence(debt, nameOf)} titleLines={2} right={<MoneyText amount={debt.amountMinor} />} onPress={() => onOpen(debt.from)} />) : <Text style={styles.muted}>Everyone is settled up in this group.</Text>}
     {breakdown.unreadBills.length ? <Text style={styles.muted}>{breakdown.unreadBills.length === 1 ? '1 older bill could not be checked, so it is' : `${breakdown.unreadBills.length} older bills could not be checked, so they are`} not counted in these totals.</Text> : null}
@@ -144,6 +147,28 @@ export function GroupDetailScreen({ route, navigation }: any) {
     try { await archiveGroup(db, groupId, group.updated_at); await form.saved('Group archived', retry); }
     catch (reason) { showDialog({ title: 'Could not archive', message: reason instanceof Error ? reason.message : 'Try again.' }); }
   });
+  const nameOf = (identity: string) => identity === selfIdentity ? 'You' : breakdown?.members.find((member) => member.identity === identity)?.name ?? 'Unavailable person';
+  // You and current members; a collector who has since left stays on the list.
+  const collectorRows = [...snapshot.members.map((member) => member.is_self ? selfIdentity : personIdentity(member.person_id ?? '')), ...(breakdown?.collector.identity ? [breakdown.collector.identity] : [])]
+    .filter((identity, index, all) => identity !== personIdentity('') && all.indexOf(identity) === index).map((identity) => [identity, nameOf(identity)]);
+  const chooseCollector = (value: string) => form.submit(async () => {
+    const next = value || null;
+    if (!db || !breakdown || value === 'MIXED' || (!breakdown.collector.mixed && breakdown.collector.identity === next)) return;
+    try {
+      const preview = await previewGroupCollector(db, snapshot, next);
+      if (preview.blocked.length) { showDialog({ title: 'Collector not changed', message: `Nothing was changed. ${preview.blocked.map((bill) => `${bill.title}: ${bill.reason}`).join('\n\n')}` }); return; }
+      const who = next === selfIdentity ? 'you' : next ? nameOf(next) : '';
+      const lines = preview.balances.sort((a, b) => b.balanceMinor - a.balanceMinor).map((row) => row.balanceMinor > 0 ? `${nameOf(personIdentity(row.personId))} owes you ${fmt(row.balanceMinor)}` : `You owe ${nameOf(personIdentity(row.personId))} ${fmt(-row.balanceMinor)}`);
+      const message = [
+        next ? `Everyone who owes pays ${who}, and ${who} ${next === selfIdentity ? 'pay' : 'pays'} back everyone who paid extra.` : 'Everyone settles directly again, with the fewest payments.',
+        `${preview.changed} ${preview.changed === 1 ? 'bill' : 'bills'} will be updated.${preview.customized ? ` Your own settlement on ${preview.customized === 1 ? '1 bill' : `${preview.customized} bills`} will be replaced.` : ''} No money is moved.`,
+        `Your balances in this group will be:\n${lines.length ? lines.join('\n') : 'Settled with everyone'}`,
+      ].join('\n\n');
+      if (!await confirm({ title: next ? `Collect through ${who}?` : 'Remove the collector?', message, confirmText: 'Update bills', cancelText: 'Cancel' })) return;
+      await setGroupCollector(db, { groupId, currency: snapshot.currency, collector: next, expectedRevision: snapshot.revision });
+      await form.saved(next ? 'Collector set' : 'Collector removed', retry);
+    } catch (reason) { showDialog({ title: 'Could not change the collector', message: reason instanceof Error ? reason.message : 'Nothing was changed. Try again.' }); }
+  });
   const restore = () => form.submit(async () => {
     if (!db) return;
     try { await restoreGroup(db, groupId, group.updated_at); await form.saved('Group restored', retry); }
@@ -156,8 +181,8 @@ export function GroupDetailScreen({ route, navigation }: any) {
       <Text style={styles.muted}>{snapshot.ambiguous ? 'This is the unallocated position, not a confirmed amount to pay. Review earlier money first.' : 'Your position from this group only. Global People balances may be different.'}</Text>
       <Text style={styles.muted}>Group expenses: {fmt(expenses.reduce((sum, e) => sum + e.total_amount_minor, 0))}</Text>
     </Card>
-    {!group.is_archived ? <><PrimaryButton title="Add Group Expense" onPress={() => navigation.navigate('Split', { groupId })} /><SecondaryButton title="Rename / Manage Members" onPress={() => navigation.navigate('GroupEdit', { groupId })} /><SecondaryButton title="Archive Group" disabled={form.saving} onPress={archive} /></> : <PrimaryButton title="Restore Group" onPress={restore} saving={form.saving} />}
-    <GroupTotals breakdown={breakdown} fmt={fmt} onOpen={openMember} />
+    {!group.is_archived ? <><PrimaryButton title="Add Group Expense" onPress={() => navigation.navigate('Split', { groupId, ...(breakdown?.collector.identity ? { collector: breakdown.collector.identity } : {}) })} /><SecondaryButton title="Rename / Manage Members" onPress={() => navigation.navigate('GroupEdit', { groupId })} /><SecondaryButton title="Archive Group" disabled={form.saving} onPress={archive} /></> : <PrimaryButton title="Restore Group" onPress={restore} saving={form.saving} />}
+    <GroupTotals breakdown={breakdown} fmt={fmt} onOpen={openMember} {...(!group.is_archived && expenses.length ? { collectorRows, onCollector: chooseCollector } : {})} />
     <SectionHeader title="Balances with you" />
     {positions.map((p) => <Card key={p.personId}>
       <Pressable accessibilityRole="button" accessibilityLabel={`Open ${p.name} in this group`} onPress={() => openMember(personIdentity(p.personId))} style={styles.positionHeader}>

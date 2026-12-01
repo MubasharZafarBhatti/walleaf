@@ -33,6 +33,8 @@ export type SharedExpensePostingInput = {
   personEntryIds?: Record<string, string>;
   payers?: Contribution[];
   customUserSettlement?: UserAllocation[];
+  /** 'SELF' or 'PERSON:<id>': everyone settles through this person (modern bills only). */
+  collector?: string;
   crossingConfirmations?: Record<string, number>;
   peopleBalances?: Record<string, number>; // Prepared from the authoritative ledger in the transaction.
   peopleNames?: Record<string, string>;
@@ -103,7 +105,7 @@ function stableSuffix(value: string, index: number): string {
 export function buildSharedExpensePostingPlan(
   input: SharedExpensePostingInput,
 ): SharedExpensePostingPlan {
-  if (input.payers !== undefined || (input.editor?.commonCostMinor ?? 0) !== 0) return buildModernSharedPlan(input);
+  if (input.payers !== undefined || input.collector !== undefined || (input.editor?.commonCostMinor ?? 0) !== 0) return buildModernSharedPlan(input);
   if (!Number.isSafeInteger(input.totalAmountMinor) || input.totalAmountMinor <= 0) throw new Error('Shared expense total must be positive.');
   if (!input.shares.length) throw new Error('Shared expense needs participants.');
   const shareTotal = input.shares.reduce((sum, share) => sum + share.shareMinor, 0);
@@ -212,7 +214,7 @@ export function buildSharedExpensePostingPlan(
 function buildModernSharedPlan(input: SharedExpensePostingInput): SharedExpensePostingPlan {
   const editor = input.editor ?? { method: 'Exact' as const, values: input.shares.map((share) => minorUnitsToMoney(share.shareMinor)) };
   const payers = input.payers ?? [{ identity: input.payerIsSelf ? selfIdentity : personIdentity(input.payerPersonId ?? ''), paidMinor: input.totalAmountMinor }];
-  const { definition, result } = createSharedDefinition(input.totalAmountMinor, input.shares, editor, payers, input.customUserSettlement, input.peopleBalances);
+  const { definition, result } = createSharedDefinition(input.totalAmountMinor, input.shares, editor, payers, input.customUserSettlement, input.peopleBalances, input.collector);
   const primary = result.userPaidMinor > 0 ? selfIdentity : [...payers].sort((a, b) => b.paidMinor - a.paidMinor || (a.identity < b.identity ? -1 : 1))[0].identity;
   const payerIsSelf = primary === selfIdentity;
   const payerPersonId = payerIsSelf ? null : primary.slice(7);
@@ -334,7 +336,7 @@ export async function saveSharedExpensePosting(
 }
 
 async function prepareSharedInput(db: AppDb, input: SharedExpensePostingInput, persistedPersonIds = new Set<string>()): Promise<SharedExpensePostingInput> {
-  const modern = input.payers !== undefined || (input.editor?.commonCostMinor ?? 0) !== 0;
+  const modern = input.payers !== undefined || input.collector !== undefined || (input.editor?.commonCostMinor ?? 0) !== 0;
   if (!modern) buildSharedExpensePostingPlan(input);
   if (!input.title.trim() || !isActivityDate(input.occurredOn)) throw new Error('Enter a title and valid date.');
   const paid = modern ? input.payers?.find((payer) => payer.identity === selfIdentity)?.paidMinor ?? (input.payerIsSelf && input.payers === undefined ? input.totalAmountMinor : 0) : input.payerIsSelf ? input.totalAmountMinor : 0;
@@ -368,10 +370,16 @@ async function prepareSharedInput(db: AppDb, input: SharedExpensePostingInput, p
       if (!person || (person.is_archived && !persistedPersonIds.has(personId))) throw new Error('Choose an available active payer.');
       names[payer.identity] = person.name;
     }
+    if (input.collector !== undefined && input.collector !== selfIdentity) {
+      const personId = input.collector.startsWith('PERSON:') ? input.collector.slice(7) : '';
+      const person = await db.getFirstAsync<{ name: string; is_archived: number }>('SELECT name, is_archived FROM people WHERE id = ? AND deleted_at IS NULL;', personId);
+      if (!person || (person.is_archived && !persistedPersonIds.has(personId))) throw new Error('Choose an available active collector.');
+      names[input.collector] = person.name;
+    }
     // People balances are matched only in the currency of the bill's account.
     const ledger = await db.getAllAsync<import('../../types/models').PersonEntry>('SELECT * FROM person_entries WHERE deleted_at IS NULL AND (split_group_id IS NULL OR split_group_id <> ?) AND account_id IN (SELECT id FROM accounts WHERE currency IS (SELECT currency FROM accounts WHERE id = ?));', input.splitGroupId ?? '', accountId);
     const balances: Record<string, number> = {};
-    for (const personId of new Set(shares.flatMap((share) => share.personId ? [share.personId] : []).concat(payers.filter((payer) => payer.identity !== selfIdentity).map((payer) => payer.identity.slice(7))))) balances[personIdentity(personId)] = calculatePersonBalance(ledger.filter((entry) => entry.person_id === personId));
+    for (const personId of new Set(shares.flatMap((share) => share.personId ? [share.personId] : []).concat(payers.filter((payer) => payer.identity !== selfIdentity).map((payer) => payer.identity.slice(7))).concat(input.collector?.startsWith('PERSON:') ? [input.collector.slice(7)] : []))) balances[personIdentity(personId)] = calculatePersonBalance(ledger.filter((entry) => entry.person_id === personId));
     const prepared = { ...input, title: input.title.trim(), accountId, shares, payers, peopleBalances: balances, peopleNames: names };
     const plan = buildSharedExpensePostingPlan(prepared);
     for (const crossing of plan.crossings ?? []) if (input.crossingConfirmations?.[crossing.personId] !== crossing.balanceBeforeMinor) throw new Error(`Confirm the People balance crossing for ${crossing.personId} at ${crossing.balanceBeforeMinor} minor units.`);
@@ -422,7 +430,7 @@ export function reopenSharedExpenseInput(records: SharedEventRecords): SharedExp
   if (split.split_definition && JSON.parse(split.split_definition).version === 2) {
     const definition = decodeSharedDefinition(split.split_definition, split.total_amount_minor, participants);
     return { ...input, editor: { method: definition.method, values: definition.participants.map((row) => row.value), commonCostMinor: definition.commonCostMinor },
-      payers: definition.payers, customUserSettlement: definition.customUserSettlement ?? undefined,
+      payers: definition.payers, customUserSettlement: definition.customUserSettlement ?? undefined, ...(definition.collector !== undefined ? { collector: definition.collector } : {}),
       peopleBalances: Object.fromEntries(definition.classifications.map((row) => [row.identity, row.balanceBeforeMinor])) };
   }
   // Integrity remains independent of unknown legacy editor intent.
@@ -449,7 +457,7 @@ export function paidByPersonExpenseInput(input: {
 
 export async function previewSharedExpensePosting(db: AppDb, input: SharedExpensePostingInput) {
   const ledger = await db.getAllAsync<import('../../types/models').PersonEntry>('SELECT * FROM person_entries WHERE deleted_at IS NULL AND (split_group_id IS NULL OR split_group_id <> ?) AND account_id IN (SELECT id FROM accounts WHERE currency IS (SELECT currency FROM accounts WHERE id = ?));', input.splitGroupId ?? '', input.accountId);
-  const personIds = new Set(input.shares.flatMap((share) => share.personId ? [share.personId] : []).concat((input.payers ?? []).filter((payer) => payer.identity !== selfIdentity).map((payer) => payer.identity.slice(7))));
+  const personIds = new Set(input.shares.flatMap((share) => share.personId ? [share.personId] : []).concat((input.payers ?? []).filter((payer) => payer.identity !== selfIdentity).map((payer) => payer.identity.slice(7))).concat(input.collector?.startsWith('PERSON:') ? [input.collector.slice(7)] : []));
   return buildSharedExpensePostingPlan({ ...input, peopleBalances: Object.fromEntries([...personIds].map((id) => [personIdentity(id), calculatePersonBalance(ledger.filter((entry) => entry.person_id === id))])) });
 }
 
@@ -465,20 +473,50 @@ export async function updateSharedExpense(db: AppDb, id: string, expectedUpdated
   await db.withExclusiveTransactionAsync(async (txn) => {
     const records = await readSharedEvent(txn, id);
     if (records.split.updated_at !== expectedUpdatedAt) throw new Error('Activity changed. Reopen it before editing.');
-    const reason = await sharedReadOnlyReason(txn, records);
-    if (reason) throw new Error(reason);
-    const oldDefinition = records.split.split_definition ? JSON.parse(records.split.split_definition) : null;
-    if (oldDefinition?.version === 2 && input.payers === undefined) throw new Error('Reopen with the saved payer contributions before editing this shared bill.');
-    const persistedPersonIds = new Set(records.participants.flatMap((participant) => participant.person_id ? [participant.person_id] : []));
-    if (oldDefinition?.version === 2) for (const payer of oldDefinition.payers as Contribution[]) if (payer.identity !== selfIdentity) persistedPersonIds.add(payer.identity.slice(7));
-    if (records.split.payer_person_id) persistedPersonIds.add(records.split.payer_person_id);
-    const prepared = await prepareSharedInput(txn, { ...input, splitGroupId: id, groupId: records.split.group_id }, persistedPersonIds);
-    const plan = buildSharedExpensePostingPlan({ ...prepared, splitGroupId: id, financialEventId: records.split.financial_event_id!, personalTransactionId: makeId('tx'), personEntryIds: undefined, shares: prepared.shares.map((s) => ({ ...s, participantId: makeId('participant') })) });
-    await removeSharedRecords(txn, records);
-    await persistSharedExpensePostingPlan(txn, plan);
-    // Non-demo participant IDs adopt the complete event through demo cleanup's reference graph.
-    await txn.runAsync('UPDATE split_groups SET created_at = ?, updated_at = ? WHERE id = ?;', records.split.created_at, new Date(Math.max(Date.now(), Date.parse(expectedUpdatedAt) + 1)).toISOString(), id);
+    await replaceSharedExpense(txn, records, input);
   });
+}
+
+/** Rebuilds one saved bill from new input, inside the caller's transaction. */
+async function replaceSharedExpense(txn: AppDb, records: SharedEventRecords, input: SharedExpensePostingInput): Promise<void> {
+  const id = records.split.id;
+  const reason = await sharedReadOnlyReason(txn, records);
+  if (reason) throw new Error(reason);
+  const oldDefinition = records.split.split_definition ? JSON.parse(records.split.split_definition) : null;
+  if (oldDefinition?.version === 2 && input.payers === undefined) throw new Error('Reopen with the saved payer contributions before editing this shared bill.');
+  const persistedPersonIds = new Set(records.participants.flatMap((participant) => participant.person_id ? [participant.person_id] : []));
+  if (oldDefinition?.version === 2) for (const payer of oldDefinition.payers as Contribution[]) if (payer.identity !== selfIdentity) persistedPersonIds.add(payer.identity.slice(7));
+  if (typeof oldDefinition?.collector === 'string' && oldDefinition.collector.startsWith('PERSON:')) persistedPersonIds.add(oldDefinition.collector.slice(7));
+  if (records.split.payer_person_id) persistedPersonIds.add(records.split.payer_person_id);
+  const prepared = await prepareSharedInput(txn, { ...input, splitGroupId: id, groupId: records.split.group_id }, persistedPersonIds);
+  const plan = buildSharedExpensePostingPlan({ ...prepared, splitGroupId: id, financialEventId: records.split.financial_event_id!, personalTransactionId: makeId('tx'), personEntryIds: undefined, shares: prepared.shares.map((s) => ({ ...s, participantId: makeId('participant') })) });
+  await removeSharedRecords(txn, records);
+  await persistSharedExpensePostingPlan(txn, plan);
+  // Non-demo participant IDs adopt the complete event through demo cleanup's reference graph.
+  await txn.runAsync('UPDATE split_groups SET created_at = ?, updated_at = ? WHERE id = ?;', records.split.created_at, new Date(Math.max(Date.now(), Date.parse(records.split.updated_at) + 1)).toISOString(), id);
+}
+
+/** A saved bill's own input, settled through `collector` (or directly when null). Everything else stays. */
+export function collectorInput(records: SharedEventRecords, collector: string | null): SharedExpensePostingInput {
+  const input = reopenSharedExpenseInput(records);
+  const next: SharedExpensePostingInput = { ...input, payers: input.payers ?? [{ identity: input.payerIsSelf ? selfIdentity : personIdentity(input.payerPersonId ?? ''), paidMinor: input.totalAmountMinor }] };
+  delete next.customUserSettlement;
+  delete next.collector;
+  if (collector !== null) next.collector = collector;
+  return next;
+}
+
+/**
+ * Re-saves a bill so it settles through `collector` (or directly when null), inside
+ * the caller's transaction. People balances that switch sides are accepted: the
+ * caller has already shown the new balances and had them confirmed.
+ */
+export async function rerouteSharedExpense(txn: AppDb, id: string, collector: string | null): Promise<void> {
+  const records = await readSharedEvent(txn, id);
+  const input = collectorInput(records, collector);
+  const preview = await previewSharedExpensePosting(txn, input);
+  input.crossingConfirmations = Object.fromEntries((preview.crossings ?? []).map((crossing) => [crossing.personId, crossing.balanceBeforeMinor]));
+  await replaceSharedExpense(txn, records, input);
 }
 
 export async function deleteSharedExpense(db: AppDb, id: string, expectedUpdatedAt: string): Promise<void> {

@@ -62,11 +62,34 @@ export function routeSettlements(positions: BillPosition[], custom?: UserAllocat
   return routes;
 }
 
+/**
+ * Everyone settles with one collector: each person who owes pays the collector
+ * their whole position, and the collector pays back each person who paid extra.
+ * The collector need not be in the bill. Payments in come first, then payouts.
+ */
+export function collectorRoutes(positions: BillPosition[], collector: string): SettlementRoute[] {
+  validateIdentity(collector);
+  if (new Set(positions.map((position) => position.identity)).size !== positions.length) throw new Error('Duplicate shared identity.');
+  for (const position of positions) {
+    validateIdentity(position.identity);
+    if (![position.shareMinor, position.paidMinor].every((amount) => Number.isSafeInteger(amount) && amount >= 0) || position.netMinor !== position.paidMinor - position.shareMinor) throw new Error('Invalid shared position.');
+  }
+  if (exactSum(positions.map((position) => position.netMinor)) !== 0) throw new Error('Shared positions must sum to zero.');
+  const others = positions.filter((position) => position.identity !== collector && position.netMinor).sort((a, b) => compareId(a.identity, b.identity));
+  return [
+    ...others.filter((position) => position.netMinor < 0).map((position) => ({ from: position.identity, to: collector, amountMinor: -position.netMinor })),
+    ...others.filter((position) => position.netMinor > 0).map((position) => ({ from: collector, to: position.identity, amountMinor: position.netMinor })),
+  ];
+}
+
 /** Canonical consumption math delegates to calculateSplit; funding is independent. */
 export function calculateSharedBill(input: {
   totalMinor: number; method: SplitMethod; participants: SplitParticipantInput[]; values: Record<string, string>;
   commonCostMinor?: number; payers: Contribution[]; customUserSettlement?: UserAllocation[];
+  /** 'SELF' or 'PERSON:<id>': everyone settles through this person instead of directly. */
+  collector?: string;
 }) {
+  if (input.collector !== undefined && input.customUserSettlement !== undefined) throw new Error('Choose either a collector or your own settlement, not both.');
   const identities = input.participants.map(stableIdentity);
   if (new Set(identities).size !== identities.length) throw new Error('Choose each participant once.');
   const commonCostMinor = input.commonCostMinor ?? 0;
@@ -87,6 +110,11 @@ export function calculateSharedBill(input: {
   });
   const user = positions.find((position) => position.identity === selfIdentity);
   const commonAllocations = distributeRemainder(commonCostMinor, identities.length);
-  return { shares: split.shares, commonAllocations, positions, routes: routeSettlements(positions, input.customUserSettlement),
+  const routes = input.collector !== undefined ? collectorRoutes(positions, input.collector) : routeSettlements(positions, input.customUserSettlement);
+  // With no share of your own, everything owed to you counts as your cash, so you
+  // can only collect for a bill where nobody else is owed money.
+  if (input.collector === selfIdentity && !user?.shareMinor && routes.some((route) => route.from === selfIdentity))
+    throw new Error('You have no share in this bill, so you can collect for it only if nobody else paid. Include yourself or choose another collector.');
+  return { shares: split.shares, commonAllocations, positions, routes,
     userShareMinor: user?.shareMinor ?? 0, userPaidMinor: user?.paidMinor ?? 0, userNetMinor: user?.netMinor ?? 0 };
 }

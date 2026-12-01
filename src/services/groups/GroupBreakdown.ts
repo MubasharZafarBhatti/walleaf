@@ -33,6 +33,8 @@ export type GroupBillBreakdown = {
   positions: { identity: string; paidMinor: number; shareMinor: number }[];
   /** Who pays whom for this bill alone, before any payment. */
   routes: SettlementRoute[];
+  /** The person everyone settles through on this bill, if any. */
+  collector: string | null;
 };
 
 export type GroupPayment = { id: string; from: string; to: string; amountMinor: number; occurredOn: string; title: string; note: string | null };
@@ -49,6 +51,11 @@ export type GroupBreakdown = {
    * Never longer than `debts`, and everyone ends at the same balance either way.
    */
   fewestPayments: GroupDebt[];
+  /**
+   * The collector every bill settles through, or null when none does. `mixed` is
+   * true when only some bills have one, or they have different ones.
+   */
+  collector: { identity: string | null; mixed: boolean };
   bills: GroupBillBreakdown[];
   payments: GroupPayment[];
   offsets: GroupOffset[];
@@ -71,10 +78,10 @@ function readBill(expense: SplitGroup, participants: SplitParticipant[]): GroupB
     const keyed = input.shares.map((share) => ({ key: share.isSelf ? selfIdentity : personIdentity(share.personId!), name: share.name, personId: share.personId ?? undefined, isSelf: share.isSelf }));
     const values = Object.fromEntries(keyed.map((participant, index) => [participant.key, input.editor?.values[index] ?? minorUnitsToMoney(input.shares[index].shareMinor)]));
     const payers = input.payers ?? [{ identity: input.payerIsSelf ? selfIdentity : personIdentity(input.payerPersonId!), paidMinor: input.totalAmountMinor }];
-    const result = calculateSharedBill({ totalMinor: input.totalAmountMinor, method: input.editor?.method ?? 'Exact', participants: keyed, values, commonCostMinor: input.editor?.commonCostMinor, payers, customUserSettlement: input.customUserSettlement });
+    const result = calculateSharedBill({ totalMinor: input.totalAmountMinor, method: input.editor?.method ?? 'Exact', participants: keyed, values, commonCostMinor: input.editor?.commonCostMinor, payers, customUserSettlement: input.customUserSettlement, collector: input.collector });
     if (result.shares.some((share, index) => share.shareMinor !== input.shares[index].shareMinor)) return null;
     return { id: expense.id, title: expense.title, occurredOn: expense.occurred_on, totalMinor: expense.total_amount_minor,
-      positions: result.positions.map(({ identity, paidMinor, shareMinor }) => ({ identity, paidMinor, shareMinor })), routes: result.routes };
+      positions: result.positions.map(({ identity, paidMinor, shareMinor }) => ({ identity, paidMinor, shareMinor })), routes: result.routes, collector: input.collector ?? null };
   } catch {
     return null;
   }
@@ -192,10 +199,13 @@ export function buildGroupBreakdown(snapshot: GroupSnapshot, people: { id: strin
   const order = new Map(members.map((member, index) => [member.identity, index]));
   const byAmount = (a: GroupDebt, b: GroupDebt) => b.amountMinor - a.amountMinor || order.get(a.from)! - order.get(b.from)! || order.get(a.to)! - order.get(b.to)!;
   debts.sort(byAmount);
-  // A shortcut only: if combining fails on odd old records, the page keeps the full list.
+  const collectors = new Set([...bills.map((bill) => bill.collector), ...(unreadBills.length ? [null] : [])]);
+  const collector = { identity: collectors.size === 1 ? [...collectors][0] ?? null : null, mixed: collectors.size > 1 };
+  // With one collector every pair already runs through them: show those lines as they are.
+  // Otherwise combine; that is a shortcut only, so odd old records keep the full list.
   let fewestPayments = debts;
-  try { fewestPayments = combineDebts(debts).sort(byAmount); } catch { /* keep every pair */ }
-  return { currency: snapshot.currency, totalMinor: snapshot.expenses.reduce((sum, expense) => add(sum, expense.total_amount_minor), 0), members, debts, fewestPayments, bills, payments, offsets, unreadBills, consistent: consistent && !unreadBills.length };
+  if (!collector.identity) try { fewestPayments = combineDebts(debts).sort(byAmount); } catch { /* keep every pair */ }
+  return { currency: snapshot.currency, totalMinor: snapshot.expenses.reduce((sum, expense) => add(sum, expense.total_amount_minor), 0), members, debts, fewestPayments, collector, bills, payments, offsets, unreadBills, consistent: consistent && !unreadBills.length };
 }
 
 /** "You owe Ali", "Ali owes you", "Ali owes Sara". */

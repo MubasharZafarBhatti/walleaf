@@ -467,3 +467,54 @@ test('F payer/route detail presentation adds no database reads per bill, payer o
   expect(text()).toContain('Who paid'); expect(text()).toContain('Settlement plan');
   expect(all).not.toHaveBeenCalled(); expect(first).not.toHaveBeenCalled();
 });
+
+const collectorPicker = () => renderer!.root.findAllByType(Picker).find(node => node.props.label === 'Collector');
+async function chooseCollector(id: string) { await act(async () => collectorPicker()!.props.setValue(id)); }
+
+test('C01 with several payers a collector can be chosen; everyone settles through them and only your line with them is saved', async () => {
+  await four(); expect(collectorPicker()).toBeUndefined();
+  await multiple(); await funding('60', '40');
+  expect(collectorPicker()!.props.rows.map((row: string[]) => row[1])).toEqual(['No collector', 'You', 'Ali', 'Atif', 'Awais']);
+  expect(button('Customize my settlement')).toBeTruthy();
+  await chooseCollector(`PERSON:${ali}`);
+  expect(button('Customize my settlement')).toBeUndefined();
+  expect(text()).toContain('Ali collects from everyone who owes and pays back everyone who paid extra.');
+  expect(text()).toContain('Awais pays Ali — Rs. 25'); expect(text()).toContain('Ali pays Atif — Rs. 15'); expect(text()).toContain('Ali pays You — Rs. 35');
+  await press(saveButton());
+  const definition = JSON.parse((await repo.listSplitGroups(db))[0].split_definition!);
+  expect(definition.collector).toBe(`PERSON:${ali}`);
+  expect((await repo.listPersonEntries(db)).map(entry => [entry.person_id, entry.type, entry.amount_minor])).toEqual([[ali, 'GIVEN', 3500]]);
+});
+
+test('C02 a saved collector bill reopens with its collector, and removing it brings back the direct settlement', async () => {
+  await four(); await multiple(); await funding('60', '40'); await chooseCollector(`PERSON:${awais}`); await press(saveButton());
+  await reopenLatest();
+  expect(collectorPicker()!.props.value).toBe(`PERSON:${awais}`);
+  expect(text()).toContain('Awais collects');
+  await chooseCollector('');
+  expect(text()).not.toContain('collects from everyone'); expect(text()).toMatch(/(?:Ali|Awais) pays Atif/);
+  await press(saveButton());
+  expect(JSON.parse((await repo.listSplitGroups(db))[0].split_definition!).collector).toBeUndefined();
+});
+
+test('C03 you cannot collect a bill you have no share in while someone else paid', async () => {
+  await four(); await multiple([`PERSON:${atif}`, `PERSON:${ali}`]); await enter('Atif paid', '60'); await enter('Ali paid', '40');
+  await act(async () => picker('participants').props.onChange([`PERSON:${ali}`, `PERSON:${atif}`, `PERSON:${awais}`]));
+  await chooseCollector('SELF');
+  expect(text()).toContain('You have no share in this bill, so you can collect for it only if nobody else paid.');
+  expect(saveButton().props.disabled).toBe(true);
+});
+
+test('C04 a new bill in a group that has a collector starts with it, even with one payer', async () => {
+  atif = await repo.savePerson(db, 'Atif');
+  const groupId = await repo.createGroup(db, { name: 'Trip', personIds: [ali, atif], includeSelf: true });
+  mockData.groups = await repo.listGroups(db); mockData.groupMembers = await repo.listGroupMembers(db, groupId); mockData.people = await repo.listPeople(db); mockData.allPeople = await repo.listAllPeople(db);
+  await render({ groupId, collector: `PERSON:${atif}` }); await enter('Total Amount', '90');
+  await act(async () => picker('participants').props.onChange(['SELF', `PERSON:${ali}`, `PERSON:${atif}`]));
+  expect(mode('One person').props.accessibilityState.selected).toBe(true);
+  expect(collectorPicker()!.props.value).toBe(`PERSON:${atif}`);
+  expect(text()).toContain('Ali pays Atif — Rs. 30'); expect(text()).toContain('Atif pays You — Rs. 60');
+  await press(saveButton());
+  expect(JSON.parse((await repo.listSplitGroups(db))[0].split_definition!).collector).toBe(`PERSON:${atif}`);
+  expect((await repo.listPersonEntries(db)).map(entry => [entry.person_id, entry.amount_minor])).toEqual([[atif, 6000]]);
+});

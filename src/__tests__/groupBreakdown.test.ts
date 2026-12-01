@@ -8,7 +8,9 @@ import { openAppDatabase, type AppDb } from '../database/database';
 import * as repo from '../database/repositories/repositories';
 import { GroupDetailScreen, GroupMemberScreen } from '../navigation/GroupScreens';
 import { ListRow, PrimaryButton, SecondaryButton, SectionHeader } from '../components/common';
-import { buildGroupNetSettlement, readGroupSnapshot, saveGroupDetails, settleGroup } from '../services/groups/GroupService';
+import { archiveGroup, buildGroupNetSettlement, readGroupSnapshot, saveGroupDetails, settleGroup } from '../services/groups/GroupService';
+import { previewGroupCollector, setGroupCollector } from '../services/groups/GroupCollector';
+import { Picker } from '../components/forms';
 import { buildGroupBreakdown, combineDebts, debtSentence, routeSentence, type GroupBreakdown, type GroupDebt } from '../services/groups/GroupBreakdown';
 import { saveSharedExpensePosting, type SharedExpensePostingInput } from '../services/sharedExpense/SharedExpenseService';
 import { calculatePersonBalance } from '../services/people/PeopleBalanceService';
@@ -330,4 +332,117 @@ test('a group with nothing yet shows everyone settled', async () => {
   expect(allText()).toContain('Who pays who');
   expect(allText()).toContain('Everyone is settled up in this group.');
   expect(row('You').props.subtitle).toBe('Spent Rs. 0\nPaid Rs. 0');
+});
+
+describe('group collector', () => {
+  const route = (value: GroupBreakdown) => value.fewestPayments.map((debt) => [routeSentence(debt, (id) => value.members.find((m) => m.identity === id)!.name), debt.amountMinor]);
+  const direct = [['Sara owes you', 250000], ['Hamza owes you', 125000], ['Ali owes you', 100000], ['Ali owes Hamza', 50000], ['Sara owes Hamza', 50000], ['Ali owes Sara', 25000]];
+  async function collect(collector: string | null) {
+    const snapshot = await readGroupSnapshot(db, groupId);
+    await setGroupCollector(db, { groupId, currency: snapshot.currency, collector, expectedRevision: snapshot.revision });
+  }
+
+  test('with Hamza collecting, everyone settles with Hamza and nobody ends anywhere different', async () => {
+    await trip();
+    const before = await breakdown();
+    expect(sentences(before)).toEqual(direct);
+    const preview = await previewGroupCollector(db, await readGroupSnapshot(db, groupId), personIdentity(hamza));
+    expect(preview).toEqual({ changed: 4, customized: 0, blocked: [], balances: [{ personId: hamza, balanceMinor: 475000 }] });
+    await collect(personIdentity(hamza));
+    const after = await breakdown();
+    expect(after.collector).toEqual({ identity: personIdentity(hamza), mixed: false });
+    expect(route(after)).toEqual([['Hamza pays you', 475000], ['Sara pays Hamza', 275000], ['Ali pays Hamza', 175000]]);
+    expect(totals(after)).toEqual(totals(before));
+    expect(after.consistent).toBe(true);
+    // Your People balances follow: only Hamza, for your whole position in the group.
+    const snapshot = await readGroupSnapshot(db, groupId);
+    expect(Object.fromEntries(snapshot.positions.map((row) => [row.name, row.balanceMinor]))).toEqual({ Ali: 0, Hamza: 475000, Sara: 0 });
+    // Removing the collector gives back the direct lines exactly.
+    await collect(null);
+    const again = await breakdown();
+    expect(again.collector).toEqual({ identity: null, mixed: false });
+    expect(sentences(again)).toEqual(direct);
+    expect(totals(again)).toEqual(totals(before));
+  });
+
+  test('a new bill in a collector group follows the collector, and one bill without it shows the group as mixed', async () => {
+    await trip();
+    await collect(personIdentity(sara));
+    await post({ title: 'Tea', totalAmountMinor: 40000, occurredOn: todayLocal(), payerIsSelf: false, payerPersonId: ali,
+      shares: [{ ...you, shareMinor: 20000 }, { ...person(ali, 'Ali'), shareMinor: 20000 }], editor: { method: 'Equal', values: ['', ''] },
+      payers: [{ identity: personIdentity(ali), paidMinor: 40000 }], collector: personIdentity(sara) });
+    expect((await breakdown()).collector).toEqual({ identity: personIdentity(sara), mixed: false });
+    await post({ title: 'Water', totalAmountMinor: 2000, occurredOn: todayLocal(), payerIsSelf: true,
+      shares: [{ ...you, shareMinor: 1000 }, { ...person(ali, 'Ali'), shareMinor: 1000 }] });
+    const mixed = await breakdown();
+    expect(mixed.collector).toEqual({ identity: null, mixed: true });
+    expect(mixed.members.reduce((sum, m) => sum + m.balanceMinor, 0)).toBe(0);
+  });
+
+  test('you cannot collect for a group with a bill you are not in that someone else paid, and nothing changes', async () => {
+    await trip();
+    const preview = await previewGroupCollector(db, await readGroupSnapshot(db, groupId), 'SELF');
+    expect(preview.blocked.map((bill) => bill.title)).toEqual(['Snacks']);
+    expect(preview.blocked[0].reason).toContain('You have no share in this bill');
+    await expect(collect('SELF')).rejects.toThrow('Snacks: You have no share in this bill');
+    expect(sentences(await breakdown())).toEqual(direct);
+  });
+
+  test('bills with payments already recorded are never changed, and a stale page is refused', async () => {
+    await trip();
+    const stale = await readGroupSnapshot(db, groupId);
+    await payAli(60000);
+    const preview = await previewGroupCollector(db, await readGroupSnapshot(db, groupId), personIdentity(hamza));
+    expect(preview.blocked.map((bill) => bill.title)).toEqual(['Hotel']);
+    expect(preview.blocked[0].reason).toContain('reconciled payments');
+    await expect(setGroupCollector(db, { groupId, currency: stale.currency, collector: personIdentity(hamza), expectedRevision: stale.revision })).rejects.toThrow('This group changed');
+    await expect(collect(personIdentity(hamza))).rejects.toThrow('Hotel:');
+    expect((await breakdown()).collector).toEqual({ identity: null, mixed: false });
+  });
+
+  const collectorPicker = () => renderer!.root.findAllByType(Picker).find((node) => node.props.label === 'Collector');
+
+  test('group page: choosing a collector shows your new balances, asks first, then updates the bills', async () => {
+    await trip();
+    await render(GroupDetailScreen, { groupId });
+    expect(collectorPicker()!.props.rows.map((row: string[]) => row[1])).toEqual(['No collector', 'You', 'Ali', 'Hamza', 'Sara']);
+    expect(collectorPicker()!.props.value).toBe('');
+    mockDialog.confirm.mockResolvedValueOnce(false);
+    await act(async () => collectorPicker()!.props.setValue(personIdentity(hamza)));
+    const asked = mockDialog.confirm.mock.calls[0][0];
+    expect(asked.title).toBe('Collect through Hamza?');
+    expect(asked.message).toContain('Everyone who owes pays Hamza, and Hamza pays back everyone who paid extra.');
+    expect(asked.message).toContain('4 bills will be updated. No money is moved.');
+    expect(asked.message).toContain('Hamza owes you Rs. 4,750');
+    expect((await breakdown()).collector.identity).toBeNull();
+    await act(async () => collectorPicker()!.props.setValue(personIdentity(hamza)));
+    expect((await breakdown()).collector.identity).toBe(personIdentity(hamza));
+    await act(async () => renderer!.unmount());
+    await render(GroupDetailScreen, { groupId });
+    expect(collectorPicker()!.props.value).toBe(personIdentity(hamza));
+    expect(row('Hamza pays you').props.right.props.amount).toBe(475000);
+    expect(row('Sara pays Hamza').props.right.props.amount).toBe(275000);
+    await act(async () => renderer!.root.findAllByType(PrimaryButton).find((node) => node.props.title === 'Add Group Expense')!.props.onPress());
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('Split', { groupId, collector: personIdentity(hamza) });
+  });
+
+  test('group page: a collector that cannot be used explains why and changes nothing', async () => {
+    await trip();
+    await render(GroupDetailScreen, { groupId });
+    await act(async () => collectorPicker()!.props.setValue('SELF'));
+    expect(mockDialog.confirm).not.toHaveBeenCalled();
+    expect(mockDialog.showDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'Collector not changed', message: expect.stringContaining('Snacks: You have no share in this bill') }));
+    expect(sentences(await breakdown())).toEqual(direct);
+  });
+
+  test('group page: no collector choice for an archived group or a group without bills', async () => {
+    await render(GroupDetailScreen, { groupId });
+    expect(collectorPicker()).toBeUndefined();
+    await act(async () => renderer!.unmount());
+    await trip();
+    const snapshot = await readGroupSnapshot(db, groupId);
+    await archiveGroup(db, groupId, snapshot.group.updated_at);
+    await render(GroupDetailScreen, { groupId });
+    expect(collectorPicker()).toBeUndefined();
+  });
 });

@@ -119,6 +119,41 @@ test.each(corruptModern)('F malformed %s fails staging before replacement and le
   expect(JSON.stringify(backup)).toBe(selected);
 });
 
+async function saveConfirmingCrossings(input: Parameters<typeof saveSharedExpensePosting>[1]) {
+  for (let tries = 0; ; tries++) {
+    try { return await saveSharedExpensePosting(db, input); } catch (reason) {
+      const match = /crossing for (\S+) at (-?\d+) minor units/.exec(reason instanceof Error ? reason.message : '');
+      if (!match || tries > 5) throw reason;
+      input.crossingConfirmations = { ...input.crossingConfirmations, [match[1]]: Number(match[2]) };
+    }
+  }
+}
+
+test('F collector bills (you, a member and someone outside the bill) survive exact export/restore, and a changed collector is refused', async () => {
+  const { ids, participants } = await modernFixture('Equal', 0);
+  const outside = await repo.savePerson(db, 'F outside collector');
+  const saved: Awaited<ReturnType<typeof saveSharedExpensePosting>>[] = [];
+  for (const [title, collector] of [['F collect self', 'SELF'], ['F collect member', `PERSON:${ids[1]}`], ['F collect outside', `PERSON:${outside}`]]) {
+    saved.push(await saveConfirmingCrossings({ title, totalAmountMinor: 12000, categoryId: 'cat_expense_food', accountId: 'account_cash_default', occurredOn: todayLocal(), payerIsSelf: true,
+      shares: participants.map(row => ({ ...row, shareMinor: 3000 })), editor: { method: 'Equal', values: ['', '', '', ''] },
+      payers: [{ identity: 'SELF', paidMinor: 7000 }, { identity: `PERSON:${ids[0]}`, paidMinor: 5000 }], collector }));
+  }
+  const before = await Promise.all(saved.map(async plan => canonicalSharedRows(await readSharedEvent(db, plan.splitGroup.id))));
+  const text = await service.export();
+  await service.preview(text); await service.restore(text, async () => {});
+  expect(await service.export()).toBe(text);
+  expect(await Promise.all(saved.map(async plan => canonicalSharedRows(await readSharedEvent(db, plan.splitGroup.id))))).toEqual(before);
+  expect(await Promise.all(saved.map(async plan => reopenSharedExpenseInput(await readSharedEvent(db, plan.splitGroup.id)).collector))).toEqual(['SELF', `PERSON:${ids[1]}`, `PERSON:${outside}`]);
+
+  const backup = JSON.parse(text) as Backup;
+  const split = backup.data.split_groups.find(row => row.id === saved[1].splitGroup.id)!;
+  split.split_definition = JSON.stringify({ ...JSON.parse(String(split.split_definition)), collector: `PERSON:${ids[2]}` });
+  const selected = JSON.stringify(backup); const rows = await snapshot(); const safety = jest.fn();
+  await expect(service.preview(selected)).rejects.toThrow();
+  await expect(service.restore(selected, safety)).rejects.toThrow();
+  expect(safety).not.toHaveBeenCalled(); expect(await snapshot()).toEqual(rows);
+});
+
 test.each([null, false])('F malformed zero common cost %s is rejected rather than normalized silently', async common => {
   const { plan } = await modernFixture('Equal', 0); const backup = JSON.parse(await service.export()) as Backup;
   const split = backup.data.split_groups.find(row => row.id === plan.splitGroup.id)!;

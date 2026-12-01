@@ -27,9 +27,9 @@ function detailModel(records: SharedEventRecords, allPeople: Person[]) {
     const method = input.editor?.method ?? 'Exact';
     const values = Object.fromEntries(participants.map((participant, index) => [participant.key, input.editor?.values[index] ?? minorUnitsToMoney(input.shares[index].shareMinor)]));
     const payers = input.payers ?? [{ identity: input.payerIsSelf ? 'SELF' : personIdentity(input.payerPersonId!), paidMinor: input.totalAmountMinor }];
-    const result = calculateSharedBill({ totalMinor: input.totalAmountMinor, method, participants, values, commonCostMinor: input.editor?.commonCostMinor, payers, customUserSettlement: input.customUserSettlement });
+    const result = calculateSharedBill({ totalMinor: input.totalAmountMinor, method, participants, values, commonCostMinor: input.editor?.commonCostMinor, payers, customUserSettlement: input.customUserSettlement, collector: input.collector });
     const label = (id: string) => id === 'SELF' ? 'You' : allPeople.find(person => personIdentity(person.id) === id)?.name ?? participants.find(participant => participant.key === id)?.name ?? input.payerName ?? 'Historical person';
-    return { result, totalMinor: input.totalAmountMinor, payers, participants, method, values, label };
+    return { result, totalMinor: input.totalAmountMinor, payers, participants, method, values, label, collector: input.collector };
   } catch {
     return null;
   }
