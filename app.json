@@ -2,7 +2,7 @@
   "expo": {
     "name": "Walleaf",
     "slug": "expense-tracker-expo",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -13,7 +13,7 @@
     "android": {
       "package": "com.mubashar.expensetracker",
       "userInterfaceStyle": "light",
-      "versionCode": 3,
+      "versionCode": 4,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#446A5A",

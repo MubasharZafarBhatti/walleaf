@@ -7,9 +7,9 @@ import { Text } from 'react-native';
 import { openAppDatabase, type AppDb } from '../database/database';
 import * as repo from '../database/repositories/repositories';
 import { GroupDetailScreen, GroupMemberScreen } from '../navigation/GroupScreens';
-import { ListRow, PrimaryButton, SecondaryButton } from '../components/common';
+import { ListRow, PrimaryButton, SecondaryButton, SectionHeader } from '../components/common';
 import { buildGroupNetSettlement, readGroupSnapshot, saveGroupDetails, settleGroup } from '../services/groups/GroupService';
-import { buildGroupBreakdown, debtSentence, type GroupBreakdown } from '../services/groups/GroupBreakdown';
+import { buildGroupBreakdown, combineDebts, debtSentence, routeSentence, type GroupBreakdown, type GroupDebt } from '../services/groups/GroupBreakdown';
 import { saveSharedExpensePosting, type SharedExpensePostingInput } from '../services/sharedExpense/SharedExpenseService';
 import { calculatePersonBalance } from '../services/people/PeopleBalanceService';
 import { personIdentity } from '../services/split/SharedBillCalculation';
@@ -145,6 +145,60 @@ test('every member gets paid, spent and balance totals, and who owes who adds up
   }
   const fuel = value.bills.find((bill) => bill.title === 'Fuel')!;
   expect(fuel.positions.find((p) => p.identity === personIdentity(hamza))).toEqual({ identity: personIdentity(hamza), paidMinor: 400000, shareMinor: 225000 });
+  // Who pays who: your three lines stay as they are; Ali and Sara pay Hamza directly instead of through each other.
+  expect(value.fewestPayments.map((debt) => [routeSentence(debt, (id) => value.members.find((m) => m.identity === id)!.name), debt.amountMinor])).toEqual([
+    ['Sara pays you', 250000],
+    ['Hamza pays you', 125000],
+    ['Ali pays Hamza', 75000],
+    ['Ali pays you', 40000],
+    ['Sara pays Hamza', 25000],
+  ]);
+  for (const member of value.members) expect(netOf(value.fewestPayments, member.identity)).toBe(member.balanceMinor);
+});
+
+const netOf = (debts: GroupDebt[], identity: string) => debts.reduce((sum, d) => sum + (d.to === identity ? d.amountMinor : d.from === identity ? -d.amountMinor : 0), 0);
+const P = (name: string) => personIdentity(name);
+const d = (from: string, to: string, amountMinor: number): GroupDebt => ({ from, to, amountMinor });
+
+test('who pays who joins a chain of debts into one payment', () => {
+  expect(combineDebts([d(P('ali'), P('sara'), 1000), d(P('sara'), P('hamza'), 1000)])).toEqual([d(P('ali'), P('hamza'), 1000)]);
+});
+
+test('who pays who settles exact matches together first', () => {
+  // Ali -70, Bilal -30, Cheema +50, Dar +30, Ejaz +20. Plain largest-first would need 4 payments.
+  const debts = [d(P('ali'), P('cheema'), 50), d(P('ali'), P('dar'), 20), d(P('bilal'), P('dar'), 10), d(P('bilal'), P('ejaz'), 20)];
+  const plan = combineDebts(debts);
+  expect(plan).toHaveLength(3);
+  expect(plan).toContainEqual(d(P('bilal'), P('dar'), 30));
+});
+
+test('who pays who never mixes separate sets of people, so it is never longer than the pairs', () => {
+  // Joined together, largest-first would make 5 payments out of these 4 pairs.
+  const debts = [d(P('a'), P('b'), 6), d(P('a'), P('c'), 4), d(P('d'), P('e'), 5), d(P('d'), P('f'), 4)];
+  const plan = combineDebts(debts);
+  expect(plan.length).toBeLessThanOrEqual(debts.length);
+  for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) expect(netOf(plan, P(id))).toBe(netOf(debts, P(id)));
+  expect(plan.some((p) => ['a', 'b', 'c'].includes(p.from.slice(7)) !== ['a', 'b', 'c'].includes(p.to.slice(7)))).toBe(false);
+});
+
+test('who pays who keeps your lines exactly and every balance the same, for any debts', () => {
+  let seed = 7;
+  const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const ids = ['SELF', ...['a', 'b', 'c', 'd', 'e', 'f'].map(P)];
+  for (let round = 0; round < 300; round++) {
+    const pairs = new Map<string, GroupDebt>();
+    for (let i = 0; i < 1 + Math.floor(random() * 15); i++) {
+      const from = ids[Math.floor(random() * ids.length)]; const to = ids[Math.floor(random() * ids.length)];
+      if (from !== to && !pairs.has([from, to].sort().join())) pairs.set([from, to].sort().join(), d(from, to, (1 + Math.floor(random() * 5)) * 2500));
+    }
+    const debts = [...pairs.values()];
+    const plan = combineDebts(debts);
+    expect(plan.length).toBeLessThanOrEqual(debts.length);
+    expect(plan.every((p) => p.amountMinor > 0 && p.from !== p.to)).toBe(true);
+    for (const id of ids) expect(netOf(plan, id)).toBe(netOf(debts, id));
+    const withYou = (list: GroupDebt[]) => list.filter((p) => p.from === 'SELF' || p.to === 'SELF');
+    expect(withYou(plan)).toEqual(withYou(debts));
+  }
 });
 
 test('a net settlement with an offset clears the pair with you without changing anyone else', async () => {
@@ -171,6 +225,7 @@ test('bills in another currency are never added in', async () => {
   expect(usd.currency).toBe('USD');
   expect(usd.totalMinor).toBe(4000);
   expect(sentences(usd)).toEqual([['Ali owes you', 2000]]);
+  expect(usd.fewestPayments).toEqual(usd.debts);
   expect(totals(usd).Sara).toEqual({ paid: 0, share: 0, made: 0, received: 0, balance: 0 });
 });
 
@@ -196,23 +251,35 @@ async function render(Component: any, params: Record<string, unknown>) {
   await act(async () => { renderer = create(createElement(Component, { navigation: mockNavigation, route: { params } })); });
 }
 
-test('group page lists everyone with totals and who owes who, and opens a person page on tap', async () => {
+test('group page lists everyone with totals and who pays who, and opens a person page on tap', async () => {
   await trip();
   await render(GroupDetailScreen, { groupId });
   const text = allText();
   expect(text).toContain("Everyone's totals");
-  expect(text).toContain('Who owes who');
   expect(row('Sara').props.subtitle).toBe('Spent Rs. 7,750\nPaid Rs. 5,000');
-  expect(row('Ali owes Sara').props.right.props.amount).toBe(25000);
-  expect(row('Ali owes Sara').props.titleLines).toBe(2);
-  expect(row('Ali owes Hamza')).toBeDefined();
+  // Only the combined payments are listed: no pair-by-pair list, no count, no info button.
+  expect(text).toContain('Who pays who');
+  expect(text).not.toContain('Who owes who');
+  expect(text).not.toContain('instead of');
+  expect(renderer!.root.findAllByType(SectionHeader).find((node) => node.props.title === 'Who pays who')!.props.info).toBeUndefined();
+  expect(renderer!.root.findAllByType(ListRow).filter((node) => / pays? /.test(node.props.title)).map((node) => [node.props.title, node.props.right.props.amount])).toEqual([
+    ['Sara pays you', 250000],
+    ['Hamza pays you', 125000],
+    ['Ali pays you', 100000],
+    ['Ali pays Hamza', 75000],
+    ['Sara pays Hamza', 25000],
+  ]);
+  expect(row('Ali owes Sara')).toBeUndefined();
+  expect(row('Ali pays Hamza').props.titleLines).toBe(2);
+  await act(async () => row('Sara pays Hamza').props.onPress());
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('GroupMember', { groupId, identity: personIdentity(sara), currency: 'PKR' });
   await act(async () => row('Hamza').props.onPress());
   expect(mockNavigation.navigate).toHaveBeenCalledWith('GroupMember', { groupId, identity: personIdentity(hamza), currency: 'PKR' });
   await act(async () => renderer!.root.findAll((node) => node.props.accessibilityLabel === 'Open Ali in this group' && !!node.props.onPress)[0].props.onPress());
   expect(mockNavigation.navigate).toHaveBeenCalledWith('GroupMember', { groupId, identity: personIdentity(ali), currency: 'PKR' });
 });
 
-test('person page shows their totals, how they add up, who they owe, and every bill behind it', async () => {
+test('person page shows their totals, how they add up, who they pay, and every bill behind it', async () => {
   await trip();
   await payAli(60000);
   await render(GroupMemberScreen, { groupId, identity: personIdentity(ali), currency: 'PKR' });
@@ -222,10 +289,13 @@ test('person page shows their totals, how they add up, who they owe, and every b
   expect(text).toContain('Their share of bills | - Rs. 7,750');
   expect(text).toContain('Payments made to settle | + Rs. 600');
   expect(text).toContain('Owes | Rs. 1,150');
-  expect(row('Hamza').props.subtitle).toBe('Ali owes Hamza');
+  // The same payments as the group page: Ali pays Hamza directly instead of paying Sara and Hamza separately.
+  expect(text).toContain('Ali pays');
+  expect(row('Hamza').props.subtitle).toBe('Ali pays Hamza');
+  expect(row('Hamza').props.right.props.amount).toBe(75000);
   expect(row('You').props.right.props.amount).toBe(40000);
-  expect(row('Sara').props.right.props.amount).toBe(25000);
-  expect(text).toContain('Nobody owes Ali in this group.');
+  expect(row('Sara')).toBeUndefined();
+  expect(text).toContain('Nobody pays Ali in this group.');
   expect(text).toContain('Ali pays Sara — Rs. 2,250');
   expect(text).toContain('You pay Ali — Rs. 2,000');
   expect(text).toContain('Ali paid you');
@@ -246,7 +316,9 @@ test('your own page shows what you get back and from whom', async () => {
   expect(text).toContain('You paid for bills | Rs. 12,000');
   expect(text).toContain('Your share of bills | - Rs. 7,250');
   expect(text).toContain('Gets back | Rs. 4,750');
-  expect(text).toContain('You owe nobody in this group.');
+  expect(text).toContain('You pay nobody in this group.');
+  expect(text).toContain('Paid to you');
+  expect(row('Sara').props.subtitle).toBe('Sara pays you');
   expect(row('Sara').props.right.props.amount).toBe(250000);
   expect(row('Ali').props.right.props.amount).toBe(100000);
   expect(row('Hamza').props.right.props.amount).toBe(125000);
@@ -255,6 +327,7 @@ test('your own page shows what you get back and from whom', async () => {
 
 test('a group with nothing yet shows everyone settled', async () => {
   await render(GroupDetailScreen, { groupId });
+  expect(allText()).toContain('Who pays who');
   expect(allText()).toContain('Everyone is settled up in this group.');
   expect(row('You').props.subtitle).toBe('Spent Rs. 0\nPaid Rs. 0');
 });

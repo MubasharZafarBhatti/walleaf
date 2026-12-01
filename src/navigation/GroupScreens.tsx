@@ -11,7 +11,7 @@ import { useDirtyForm } from '../hooks/useDirtyForm';
 import { useSubmitGuard } from '../hooks/useSubmitGuard';
 import { useConfirmOutflow } from '../hooks/useConfirmOutflow';
 import { archiveGroup, buildGroupNetSettlement, groupPersonLedger, groupPositionLabel, readGroupSnapshot, reconcileAllocation, restoreGroup, saveGroupDetails, setAllocationUnrelated, settleGroup, type GroupSnapshot } from '../services/groups/GroupService';
-import { buildGroupBreakdown, debtSentence, routeSentence, type GroupBreakdown, type GroupMemberTotals } from '../services/groups/GroupBreakdown';
+import { buildGroupBreakdown, routeSentence, type GroupBreakdown, type GroupMemberTotals } from '../services/groups/GroupBreakdown';
 import { personIdentity, selfIdentity } from '../services/split/SharedBillCalculation';
 import { readPersonSnapshot } from '../services/people/PersonService';
 import { buildBalanceCrossingMessage, resolvePeopleAction } from '../services/people/PeopleBalanceService';
@@ -75,9 +75,9 @@ function GroupTotals({ breakdown, fmt, onOpen }: { breakdown: GroupBreakdown | n
     {breakdown.members.map((member) => <ListRow key={member.identity} card icon={member.isSelf ? 'person-circle-outline' : 'person-outline'} iconTone={balanceTone(member.balanceMinor)}
       title={member.name} subtitle={`Spent ${fmt(member.shareMinor)}\nPaid ${fmt(member.paidMinor)}${member.isMember ? '' : ' | Not in the group now'}`}
       right={<BalanceTag amountMinor={member.balanceMinor} fmt={fmt} />} onPress={() => onOpen(member.identity)} />)}
-    <SectionHeader title="Who owes who" info="Each pair is shown once, with all their bills in this group set against each other. Payments between you and others are counted. Walleaf does not record payments between two other people." />
-    {breakdown.debts.length ? breakdown.debts.map((debt) => <ListRow key={`${debt.from}:${debt.to}`} card icon="swap-horizontal-outline" iconTone={debt.from === selfIdentity ? 'negative' : debt.to === selfIdentity ? 'positive' : 'neutral'}
-      title={debtSentence(debt, nameOf)} titleLines={2} right={<MoneyText amount={debt.amountMinor} />} onPress={() => onOpen(debt.from)} />) : <Text style={styles.muted}>Everyone is settled up in this group.</Text>}
+    <SectionHeader title="Who pays who" />
+    {breakdown.fewestPayments.length ? breakdown.fewestPayments.map((debt) => <ListRow key={`${debt.from}:${debt.to}`} card icon="arrow-forward-circle-outline" iconTone={debt.from === selfIdentity ? 'negative' : debt.to === selfIdentity ? 'positive' : 'neutral'}
+      title={routeSentence(debt, nameOf)} titleLines={2} right={<MoneyText amount={debt.amountMinor} />} onPress={() => onOpen(debt.from)} />) : <Text style={styles.muted}>Everyone is settled up in this group.</Text>}
     {breakdown.unreadBills.length ? <Text style={styles.muted}>{breakdown.unreadBills.length === 1 ? '1 older bill could not be checked, so it is' : `${breakdown.unreadBills.length} older bills could not be checked, so they are`} not counted in these totals.</Text> : null}
     {!breakdown.consistent && !breakdown.unreadBills.length ? <Text style={styles.muted}>Some older records do not match their bills. Amounts with you follow your recorded balances.</Text> : null}
   </>;
@@ -207,8 +207,9 @@ export function GroupMemberScreen({ route, navigation }: any) {
   </FormScreen>;
   const you = member.isSelf;
   const who = you ? 'you' : member.name;
-  const owes = breakdown.debts.filter((debt) => debt.from === identity);
-  const owed = breakdown.debts.filter((debt) => debt.to === identity);
+  // The same payments as the group's "Who pays who", so both pages always agree.
+  const owes = breakdown.fewestPayments.filter((debt) => debt.from === identity);
+  const owed = breakdown.fewestPayments.filter((debt) => debt.to === identity);
   const bills = breakdown.bills.filter((bill) => bill.positions.some((position) => position.identity === identity && (position.paidMinor || position.shareMinor)));
   const payments = breakdown.payments.filter((payment) => payment.from === identity || payment.to === identity);
   const offsets = breakdown.offsets.filter((offset) => you || offset.identity === identity);
@@ -231,12 +232,12 @@ export function GroupMemberScreen({ route, navigation }: any) {
     </Card>
     {position && !snapshot.group.is_archived && (position.owedMinor > 0 || position.oweMinor > 0) ? <PrimaryButton title={position.ambiguous ? `Review money with ${member.name}` : `Settle with ${member.name}`} onPress={() => navigation.navigate(position.ambiguous ? 'GroupReconcile' : 'GroupSettle', { groupId, personId: member.personId, currency: snapshot.currency })} /> : null}
     {member.personId ? <SecondaryButton title={`Open ${member.name}'s People page`} onPress={() => navigation.navigate('PersonDetail', { personId: member.personId })} /> : null}
-    <SectionHeader title={you ? 'You owe' : `${member.name} owes`} />
-    {owes.length ? owes.map((debt) => <ListRow key={debt.to} card icon="arrow-up-circle-outline" iconTone="negative" title={nameOf(debt.to)} subtitle={debtSentence(debt, nameOf)} right={<MoneyText amount={debt.amountMinor} />} onPress={() => open(debt.to)} />)
-      : <Text style={styles.muted}>{you ? 'You owe' : `${member.name} owes`} nobody in this group.</Text>}
-    <SectionHeader title={you ? 'Owed to you' : `Owed to ${member.name}`} />
-    {owed.length ? owed.map((debt) => <ListRow key={debt.from} card icon="arrow-down-circle-outline" iconTone="positive" title={nameOf(debt.from)} subtitle={debtSentence(debt, nameOf)} right={<MoneyText amount={debt.amountMinor} />} onPress={() => open(debt.from)} />)
-      : <Text style={styles.muted}>Nobody owes {who} in this group.</Text>}
+    <SectionHeader title={you ? 'You pay' : `${member.name} pays`} />
+    {owes.length ? owes.map((debt) => <ListRow key={debt.to} card icon="arrow-up-circle-outline" iconTone="negative" title={nameOf(debt.to)} subtitle={routeSentence(debt, nameOf)} right={<MoneyText amount={debt.amountMinor} />} onPress={() => open(debt.to)} />)
+      : <Text style={styles.muted}>{you ? 'You pay' : `${member.name} pays`} nobody in this group.</Text>}
+    <SectionHeader title={you ? 'Paid to you' : `Paid to ${member.name}`} />
+    {owed.length ? owed.map((debt) => <ListRow key={debt.from} card icon="arrow-down-circle-outline" iconTone="positive" title={nameOf(debt.from)} subtitle={routeSentence(debt, nameOf)} right={<MoneyText amount={debt.amountMinor} />} onPress={() => open(debt.from)} />)
+      : <Text style={styles.muted}>Nobody pays {who} in this group.</Text>}
     {withOthers ? <Text style={styles.muted}>Walleaf records only payments that involve you. If {you ? 'others' : member.name} settled with someone else outside the app, it is not shown here.</Text> : null}
     {!breakdown.consistent ? <Text style={styles.muted}>{breakdown.unreadBills.length ? 'Some older bills could not be checked and are not counted.' : 'Some older records do not match their bills. Amounts with you follow your recorded balances.'}</Text> : null}
     <SectionHeader title="Bill by bill" info="What each bill did. Paid minus share is what the bill puts them ahead (to get back) or behind (to pay). The lines below show who settles with whom for that bill alone." />

@@ -1,6 +1,6 @@
 import type { SplitGroup, SplitParticipant } from '../../types/models';
 import { reopenSharedExpenseInput } from '../sharedExpense/SharedExpenseService';
-import { calculateSharedBill, personIdentity, selfIdentity, type SettlementRoute } from '../split/SharedBillCalculation';
+import { calculateSharedBill, personIdentity, routeSettlements, selfIdentity, type SettlementRoute } from '../split/SharedBillCalculation';
 import { minorUnitsToMoney } from '../../utils/money';
 import type { GroupSnapshot } from './GroupService';
 
@@ -43,6 +43,12 @@ export type GroupBreakdown = {
   totalMinor: number;
   members: GroupMemberTotals[];
   debts: GroupDebt[];
+  /**
+   * The same debts settled in as few payments as we can find. Debts with you are
+   * kept exactly, so they still match Settle; debts between other people are combined.
+   * Never longer than `debts`, and everyone ends at the same balance either way.
+   */
+  fewestPayments: GroupDebt[];
   bills: GroupBillBreakdown[];
   payments: GroupPayment[];
   offsets: GroupOffset[];
@@ -72,6 +78,45 @@ function readBill(expense: SplitGroup, participants: SplitParticipant[]): GroupB
   } catch {
     return null;
   }
+}
+
+/**
+ * Combines the debts between other people into fewer payments. Debts with you are
+ * left as they are, because Settle records your money person by person.
+ *
+ * Each set of people linked by debts is settled on its own, so the result is never
+ * longer than the pairs it replaces: k people with a balance need at most k - 1
+ * payments, and linking k people takes at least k - 1 pairs.
+ */
+export function combineDebts(debts: GroupDebt[]): GroupDebt[] {
+  const others = debts.filter((debt) => debt.from !== selfIdentity && debt.to !== selfIdentity);
+  const parent = new Map<string, string>();
+  const find = (identity: string) => { let top = identity; while (parent.has(top)) top = parent.get(top)!; return top; };
+  for (const debt of others) { const a = find(debt.from); const b = find(debt.to); if (a !== b) parent.set(a, b); }
+  const sets = new Map<string, Map<string, number>>();
+  for (const debt of others) {
+    const root = find(debt.from);
+    const net = sets.get(root) ?? new Map<string, number>();
+    sets.set(root, net);
+    net.set(debt.from, add(net.get(debt.from) ?? 0, -debt.amountMinor));
+    net.set(debt.to, add(net.get(debt.to) ?? 0, debt.amountMinor));
+  }
+  const combined = [...sets.values()].flatMap((net) => {
+    const routes: GroupDebt[] = [];
+    // Someone who owes exactly what another is owed settles both in one payment, so pair those first.
+    const people = [...net.keys()].sort();
+    for (const debtor of people) {
+      const owed = net.get(debtor)!;
+      if (owed >= 0) continue;
+      const creditor = people.find((identity) => net.get(identity) === -owed);
+      if (!creditor) continue;
+      routes.push({ from: debtor, to: creditor, amountMinor: -owed });
+      net.set(debtor, 0); net.set(creditor, 0);
+    }
+    const positions = [...net].filter(([, netMinor]) => netMinor).map(([identity, netMinor]) => ({ identity, netMinor, paidMinor: Math.max(netMinor, 0), shareMinor: Math.max(-netMinor, 0) }));
+    return [...routes, ...routeSettlements(positions)];
+  });
+  return [...debts.filter((debt) => debt.from === selfIdentity || debt.to === selfIdentity), ...combined];
 }
 
 /**
@@ -145,8 +190,12 @@ export function buildGroupBreakdown(snapshot: GroupSnapshot, people: { id: strin
   }).sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || Number(b.isMember) - Number(a.isMember) || a.name.localeCompare(b.name) || a.identity.localeCompare(b.identity));
 
   const order = new Map(members.map((member, index) => [member.identity, index]));
-  debts.sort((a, b) => b.amountMinor - a.amountMinor || order.get(a.from)! - order.get(b.from)! || order.get(a.to)! - order.get(b.to)!);
-  return { currency: snapshot.currency, totalMinor: snapshot.expenses.reduce((sum, expense) => add(sum, expense.total_amount_minor), 0), members, debts, bills, payments, offsets, unreadBills, consistent: consistent && !unreadBills.length };
+  const byAmount = (a: GroupDebt, b: GroupDebt) => b.amountMinor - a.amountMinor || order.get(a.from)! - order.get(b.from)! || order.get(a.to)! - order.get(b.to)!;
+  debts.sort(byAmount);
+  // A shortcut only: if combining fails on odd old records, the page keeps the full list.
+  let fewestPayments = debts;
+  try { fewestPayments = combineDebts(debts).sort(byAmount); } catch { /* keep every pair */ }
+  return { currency: snapshot.currency, totalMinor: snapshot.expenses.reduce((sum, expense) => add(sum, expense.total_amount_minor), 0), members, debts, fewestPayments, bills, payments, offsets, unreadBills, consistent: consistent && !unreadBills.length };
 }
 
 /** "You owe Ali", "Ali owes you", "Ali owes Sara". */
