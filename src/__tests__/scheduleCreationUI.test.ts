@@ -64,6 +64,11 @@ afterEach(async () => { if (renderer) await act(async () => renderer!.unmount())
 async function render(component: typeof PlannedScreen) {
   if (renderer) await act(async () => renderer!.unmount());
   await act(async () => { renderer = create(createElement(component, { navigation: mockNavigation })); });
+  const category=renderer!.root.findAllByType(Picker).find(p=>p.props.label==='Category');
+  if(category){
+    expect(category.props.value).toBeUndefined();
+    await act(async()=>category.props.setValue(category.props.rows[0][0]));
+  }
 }
 const field = (label: string) => renderer!.root.findAllByType(TextField).find((node) => node.props.label === label)!;
 async function enter(label: string, value: string) { await act(async () => field(label).props.onChangeText(value)); }

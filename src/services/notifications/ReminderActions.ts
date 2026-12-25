@@ -1,3 +1,5 @@
+import { nativeOptions, snoozeDate } from '../../features/alertOptions';
+import { markResponse } from '../../features/alertJournal';
 import { Platform } from 'react-native';
 import { localNotificationApi } from './LocalNotificationApi';
 import {
@@ -64,7 +66,7 @@ type ScheduledSnooze = { identifier: string; content: { data?: Record<string, un
 function snoozeOccurrence(item: ScheduledSnooze): { occurrence: string; createdAt: number } | null {
   const data = item.content.data;
   if (data?.managedBy !== REMINDER_MANAGER || data.snoozed !== true || typeof data.sourceId !== 'string' || typeof data.occurrenceDate !== 'string' || typeof data.triggerTimestamp !== 'number') return null;
-  return { occurrence: reminderOccurrenceKey(sourceTypeForKind(data.reminderKind), data.sourceId, data.occurrenceDate), createdAt: data.triggerTimestamp - REMINDER_SNOOZE_MS };
+  return { occurrence: reminderOccurrenceKey(sourceTypeForKind(data.reminderKind), data.sourceId, data.occurrenceDate), createdAt: typeof data.snoozedAt === 'number' ? data.snoozedAt : data.triggerTimestamp - REMINDER_SNOOZE_MS };
 }
 
 /**
@@ -98,7 +100,7 @@ export function reminderAckLabel(method: ReminderAckMethod): string {
   return {
     read: 'Got it',
     dismissed: 'Swiped away',
-    snoozed: 'Snoozed for 3 hours',
+    snoozed: nativeOptions() ? 'Snoozed' : 'Snoozed for 3 hours',
     opened: 'Opened',
     paid: 'Marked as paid',
     paid_failed: 'Mark as paid not recorded',
@@ -143,19 +145,20 @@ function snoozeIdentifier(identifier: string) {
 async function scheduleSnooze(tap: ReminderTap, now: number) {
   const data = tap.content.data;
   const category = typeof data.category === 'string' && data.category in REMINDER_CATEGORY_IDS ? data.category as ReminderCategory : 'expense';
-  const triggerAt = now + REMINDER_SNOOZE_MS;
+  const cfg = nativeOptions();
+  const triggerAt = cfg ? snoozeDate(now,cfg).getTime() : now + REMINDER_SNOOZE_MS;
   try { await ensureReminderCategories(); } catch { /* Snooze still delivers without buttons. */ }
   // A headless start may run before the app has prepared the channel since an update.
   try { await ensureReminderAlertChannel(); } catch { /* The channel normally exists already. */ }
   // Same identifier every time: snoozing twice (or from two runtimes) replaces, never duplicates.
   const identifier = snoozeIdentifier(tap.identifier);
-  const snoozeData = { ...data, managedBy: REMINDER_MANAGER, snoozed: true, snoozeOf: data.reminderKey, triggerTimestamp: triggerAt };
+  const snoozeData = { ...data, managedBy: REMINDER_MANAGER, snoozed: true, snoozedAt:now, category:cfg && cfg.actions !== 'quick' ? 'review' : category, privateNotice:!!cfg?.privacy, snoozeOf: data.reminderKey, triggerTimestamp: triggerAt };
   await localNotificationApi.scheduleNotificationAsync({
     identifier,
     content: {
       // The snoozed card is the same reminder coming back, so it alerts again.
-      title: tap.content.title, body: tap.content.body, sound: true, vibrate: REMINDER_VIBRATION,
-      categoryIdentifier: REMINDER_CATEGORY_IDS[category],
+      title: cfg?.privacy ? "Walleaf" : tap.content.title, body: cfg?.privacy ? "Reminder snoozed" : tap.content.body, sound: true, vibrate: REMINDER_VIBRATION,
+      categoryIdentifier: REMINDER_CATEGORY_IDS[cfg && cfg.actions !== 'quick' ? 'review' : category],
       ...(Platform.OS === 'android' ? { color: REMINDER_ACCENT_COLOR } : {}),
       data: snoozeData,
     },
@@ -186,7 +189,7 @@ async function postPaymentReceipt(tap: ReminderTap, result: ReminderPaymentResul
   await localNotificationApi.scheduleNotificationAsync({
     identifier: `${tap.identifier.replace(/__(snooze|receipt)$/, '')}__receipt`,
     content: {
-      title: result.title, body: result.body, sound: false,
+      title: result.title, body: nativeOptions()?.privacy ? 'Open Walleaf for details.' : result.body, sound: false,
       ...(Platform.OS === 'android' ? { color: REMINDER_ACCENT_COLOR } : {}),
       data: { ...tap.content.data, managedBy: REMINDER_MANAGER, receipt: true, snoozed: false, diagnostic: false },
     },
@@ -222,6 +225,11 @@ export async function handleReminderAction(response: unknown, now = Date.now()):
     const occurrence = reminderOccurrenceKey(tap.target.sourceType, tap.target.sourceId, tap.target.occurrenceDate);
     let ack = { read: 'read', later: 'snoozed', paid: 'paid', open: 'opened', review: 'opened' }[tap.action] as ReminderAckMethod;
     if (tap.action === 'later') await scheduleSnooze(tap, now);
+    const cfg = nativeOptions();
+    if (tap.action === 'paid' && cfg && cfg.actions !== 'quick') {
+      await postPaymentReceipt(tap,{ok:false,title:'Review required',body:'Open Walleaf to confirm this payment.'}).catch(()=>{});
+      return tap;
+    }
     if (tap.action === 'paid') {
       const db = await reminderDatabase();
       const result = await recordPaymentFromReminder(db, tap.target).catch((): ReminderPaymentResult => ({ ok: false, title: 'Not recorded', body: 'The payment could not be recorded. Open the app to try again.' }));
@@ -237,6 +245,10 @@ export async function handleReminderAction(response: unknown, now = Date.now()):
       }
     }
     await recordReminderAck(occurrence, tap.target.occurrenceDate, ack, now);
+    if (cfg?.history) {
+      try { markResponse(tap.content.data.snoozed ? tap.identifier : String(tap.content.data.reminderKey ?? tap.identifier),reminderAckLabel(ack)); }
+      catch { /* A history failure must not interrupt acknowledgement or payment. */ }
+    }
     await store().removeItemAsync(DELIVERY + tap.identifier);
     // Got it / opening the card acknowledges the occurrence: an earlier Snooze must not bring it back.
     if (ack === 'read' || ack === 'opened') await cancelSnoozesFor(occurrence, now).catch(() => {});
@@ -255,7 +267,7 @@ type Presented = { request: { identifier: string } };
  * card that fires before the next app open would otherwise never be tracked.
  */
 export async function trackReminderDelivery(identifier: string, data: Record<string, unknown> | null | undefined) {
-  if (data?.managedBy !== REMINDER_MANAGER || typeof data.triggerTimestamp !== 'number' || typeof data.sourceId !== 'string' || typeof data.occurrenceDate !== 'string') return;
+  if (data?.panel || data?.managedBy !== REMINDER_MANAGER || typeof data.triggerTimestamp !== 'number' || typeof data.sourceId !== 'string' || typeof data.occurrenceDate !== 'string') return;
   const delivery: Delivery = { occurrence: reminderOccurrenceKey(sourceTypeForKind(data.reminderKind), data.sourceId, data.occurrenceDate), occurrenceDate: data.occurrenceDate, triggerAt: data.triggerTimestamp };
   await store().setItemAsync(DELIVERY + identifier, JSON.stringify(delivery));
 }

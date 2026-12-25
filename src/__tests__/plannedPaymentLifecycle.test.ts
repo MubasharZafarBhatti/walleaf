@@ -85,7 +85,7 @@ async function accountBalance() {
 }
 
 test('migration 7 is additive and creates durable occurrence identity constraints', async () => {
-  expect((await db.getFirstAsync<{ version: number }>('SELECT MAX(version) AS version FROM schema_migrations;'))?.version).toBe(14);
+  expect((await db.getFirstAsync<{ version: number }>('SELECT MAX(version) AS version FROM schema_migrations;'))?.version).toBe(15);
   expect(await db.getFirstAsync('SELECT version FROM schema_migrations WHERE version = 7;')).toEqual({ version: 7 });
   const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(planned_payment_occurrences);');
   expect(columns.map((item) => item.name)).toEqual(expect.arrayContaining(['planned_payment_id', 'scheduled_date', 'transaction_id', 'outcome']));

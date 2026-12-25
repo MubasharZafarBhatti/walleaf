@@ -60,7 +60,7 @@ test('actual initialization seeds only Cash and an empty profile, and reopening 
 });
 
 test('exactly six currency choices, PKR default', () => {
-  expect(currencyRows.map(([code]) => code)).toEqual(['PKR', 'USD', 'EUR', 'GBP', 'AED', 'SAR']);
+  expect(currencyRows.map(([code]) => code)).toEqual(['AED', 'EUR', 'GBP', 'PKR', 'SAR', 'USD']);
   expect(defaultCurrency()).toBe('PKR');
 });
 
@@ -161,13 +161,10 @@ describe('source UI assertions (not rendered interaction tests)', () => {
     expect(setup).toContain('disabled={saving || !validateSetupInput');
     expect(setup).toContain('catch');
   });
-  test('second-account transition repairs destination and missing selections show an error', () => {
-    expect(accounts).toContain('accounts.find((a) => a.id !== from)?.id');
-    expect(accounts).toContain('[accounts, fromAccount, toAccount, settings, moveBaseline]');
-    // An archived selection is replaced without leaving a false unsaved-changes prompt.
-    expect(accounts).toContain("if (`${fromAccount ?? ''}|${toAccount ?? ''}` === moveBaseline) setMoveBaseline(`${from ?? ''}|${to ?? ''}`);");
-    expect(accounts).toContain("alert('Missing accounts'");
-    expect(accounts).toContain('rows={accountTypeRows}');
+  test('account list keeps transfers on account detail and hides legacy wallet creation', () => {
+    expect(accounts).not.toContain('moveMoney');
+    expect(accounts).toContain("id!=='EWALLET'");
+    expect(accounts).toContain('Ask every time');
     // The list follows the Settings display currency (amounts are never converted), like every other screen.
     // Each account is shown in its own currency, grouped with the other accounts in that currency.
     expect(accounts).toContain("<Text style={{ color: colors.text, fontWeight: '700' }}>{formatMoney(calculateAccountBalance(a, transactions, entries), a.currency)}</Text>");
@@ -186,4 +183,14 @@ test('default account: the saved choice while active, else Cash, else the first 
   expect(defaultAccountId([bank, cash], { default_account_id: 'archived' })).toBe('cash');
   expect(defaultAccountId([bank])).toBe('bank');
   expect(defaultAccountId([])).toBeUndefined();
+});
+
+test('bank-only setup keeps Cash protected, asks for account and preserves a completed setup',async()=>{
+ await openAppDatabase();
+ const setup={...input,cashEnabled:false,choice:'ASK',startingCash:'',extraAccount:{name:'Savings',opening:'100',type:'BANK' as const}};
+ await repo.completeSetup(db,setup);await repo.completeSetup(db,setup);
+ const accounts=await repo.listAccounts(db);
+ expect(accounts).toMatchObject([{name:'Savings',opening_balance_minor:10000}]);
+ expect(defaultAccountId(accounts,await repo.getSettings(db))).toBeUndefined();
+ expect(await db.getFirstAsync("SELECT type,is_archived FROM accounts WHERE id='account_cash_default'")).toMatchObject({type:'CASH',is_archived:1});
 });

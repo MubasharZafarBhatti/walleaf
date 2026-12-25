@@ -1,3 +1,4 @@
+import { colors } from '../theme';
 import { Text } from 'react-native';
 import { SharedBillSummary } from './SharedBillSummary';
 import { reopenSharedExpenseInput } from '../services/sharedExpense/SharedExpenseService';
@@ -16,7 +17,7 @@ export function SharedBillDetail({ records, accountName }: { records: SharedEven
   const currency = accountCurrency.get(records.split.account_id) ?? mainCurrency;
   const allPeople = currentPeople ?? [];
   const model = detailModel(records, allPeople);
-  if (!model) return <><Text>Unverified older record. Saved shares are shown without guessing who paid or who should settle.</Text>{records.participants.map(participant => <ListRow key={participant.id} title={participant.is_self ? 'You' : participant.name} right={<MoneyText amount={participant.share_minor} />} />)}</>;
+  if (!model) return <><Text style={{ color: colors.text }}>Unverified older record. Saved shares are shown without guessing who paid or who should settle.</Text>{records.participants.map(participant => <ListRow key={participant.id} title={participant.is_self ? 'You' : participant.name} right={<MoneyText amount={participant.share_minor} />} />)}</>;
   return <SharedBillSummary historical {...model} fmt={amount => formatMoney(amount, currency)} accountName={accountName ?? undefined} />;
 }
 

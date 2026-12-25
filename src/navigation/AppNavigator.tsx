@@ -1,9 +1,22 @@
+import { AdaptiveText as Text, useDisplayScale } from '../components/AdaptiveText';
+import { darkTheme } from '../theme/palettes';
+import { ReportScreen } from '../features/ReportScreen';
+import { DeviceSettings, UpcomingScreen, disableBackupReminder } from '../features/Preferences';
+import { BalancePreview, HistoryRow, runningBalances } from '../features/History';
+import { themedStyles , colors, elevation, radius, spacing, tones } from '../theme';
+import { BalanceLink, HomeBalanceScreen } from '../features/HomeBalance';
+import { SplitIcon } from '../components/SplitIcon';
+import { HomeSection } from '../features/HomeSection';
+import { namedAccount, selectedSections, selectedShortcuts, homeAccounts, individual, iconsOnly } from '../features/homeOptions';
+import { easeLayout, MotionView, useTravel } from "../components/Motion";
+import { motionAllowed, feedback, saveOption, preferences, usePreferences, device, markReady } from '../features/device';
 import { useHideStartupSplash } from '../components/StartupSplash';
 import { Ionicons } from '@expo/vector-icons';
 import { BackupActions } from '../components/BackupActions';
 import { PersonCapsule, PersonSummary, personHistoryLayout, personSnapOffset } from '../components/PersonSummary';
-import { ResponsivePreview } from '../components/ResponsivePreview';
-import { ReminderIntroduction, ReminderPreferences } from '../components/ReminderControls';
+import { AlertBell, AlertHistory, AlertOptionsScreen, NotificationCentre } from '../features/NotificationCentre';
+import { HomeToolSettings, PanelSelector } from '../features/HomeTools';
+import { ReminderIntroduction } from '../components/ReminderControls';
 import { ReminderNavigationReady } from './ReminderNavigationContext';
 import { useReminderNavigation } from '../hooks/useReminderNavigation';
 import appConfig from '../../app.json';
@@ -22,6 +35,7 @@ import {
 } from '@react-navigation/stack';
 import {
   Animated,
+  AppState,
   Easing,
   FlatList,
   Keyboard,
@@ -30,13 +44,13 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AppHeader,
   Card,
@@ -70,7 +84,6 @@ import { SplitScreen } from './SplitScreen';
 import { PlannedPaymentDetailScreen } from './PlannedPaymentScreens';
 import { updateTransaction } from '../services/finance/TransactionService';
 import { paidByPersonExpenseInput, previewSharedExpensePosting, saveSharedExpensePosting } from '../services/sharedExpense/SharedExpenseService';
-import { colors, elevation, radius, spacing, tones } from '../theme';
 import { PressableScale } from '../components/PressableScale';
 import { LabelWithInfo } from '../components/InfoTip';
 import {
@@ -91,7 +104,7 @@ import {
   subscriptionFrequencyRows,
   validateRecurrenceInterval,
 } from '../utils/recurrence';
-import { currencyRows, defaultCurrency } from '../utils/currency';
+import { currencyRows } from '../utils/currency';
 import {
   getBudgetLimitState,
   normalizeBudgetThreshold,
@@ -113,6 +126,7 @@ import {
   detectBalanceCrossing,
   peopleActionLabel,
   peopleEntryDisplayLabel,
+  settlementSummary,
   personEntryDelta,
   resolvePeopleAction,
   type VisiblePeopleAction,
@@ -130,6 +144,7 @@ import {
   getSubscriptionDueStatus,
 } from '../services/subscriptions/SubscriptionService';
 import { SubscriptionDetailScreen } from './SubscriptionScreens';
+import { AdjustmentHistoryScreen } from './AdjustmentHistoryScreen';
 import { InsightsScreen } from './InsightsScreen';
 import { InsightsCategoryDetailScreen } from './InsightsCategoryDetailScreen';
 import {
@@ -244,8 +259,9 @@ function SettingSelectRow({
 
 const Stack = createStackNavigator();
 const Tabs = createMaterialTopTabNavigator();
-const navigationTheme = {
+const navigationTheme = () => ({
   ...DefaultTheme,
+  dark: darkTheme(preferences().theme),
   colors: {
     ...DefaultTheme.colors,
     background: colors.background,
@@ -254,32 +270,22 @@ const navigationTheme = {
     text: colors.text,
     border: colors.border,
   },
-};
+});
 const pagerTransitionSpec = {
   animation: 'timing' as const,
   config: {
-    duration: 600,
+    duration: 220,
     easing: Easing.out(Easing.cubic),
   },
 };
 const pagerCardStyleInterpolator: StackCardStyleInterpolator = ({
   current,
-  next,
   layouts,
 }) => {
-  const screenWidth = layouts.screen.width;
-  const translateX = next
-    ? next.progress.interpolate({
-        inputRange: [0, 1],
-        outputRange: [0, -screenWidth],
-        extrapolate: 'clamp',
-      })
-    : current.progress.interpolate({
-        inputRange: [0, 1],
-        outputRange: [screenWidth, 0],
-        extrapolate: 'clamp',
-      });
-
+  // Only the incoming card travels. The previous screen stays in its original position.
+  const translateX = current.progress.interpolate({
+    inputRange: [0, 1], outputRange: [layouts.screen.width, 0], extrapolate: "clamp",
+  });
   return {
     cardStyle: {
       backgroundColor: colors.background,
@@ -287,6 +293,7 @@ const pagerCardStyleInterpolator: StackCardStyleInterpolator = ({
     },
   };
 };
+const staticCard: StackCardStyleInterpolator = () => ({});
 const stackScreenOptions = {
   headerShown: false,
   gestureEnabled: true,
@@ -297,24 +304,47 @@ const stackScreenOptions = {
   cardShadowEnabled: false,
   transitionSpec: {
     open: pagerTransitionSpec,
-    close: pagerTransitionSpec,
+    close: { ...pagerTransitionSpec, config: { duration: 175, easing: Easing.in(Easing.cubic) } },
   },
 };
 export function AppNavigator() {
+  const prefs = usePreferences();
+  const {reminder} = prefs;
+  const saver = !motionAllowed(prefs);
   const { ready, settings, dataEpoch, restoreRefreshFailed, retryRestoreRefresh, resumeRefreshFailed, retryResumeRefresh } = useAppData();
   const { showDialog } = useAppDialog();
-  const { navigationRef: reminderNavigationRef, introductionReady, onReady: onReminderNavigationReady } = useReminderNavigation();
+  useEffect(() => {
+    if (ready && settings?.notifications_enabled === 'false' && reminder === 'yes') {
+      void disableBackupReminder().catch(() => showDialog({ title: 'Backup reminder', message: 'Could not cancel the weekly reminder. Turn it off in Settings.' }));
+    }
+  }, [ready, settings?.notifications_enabled, reminder, showDialog]);
+  useEffect(() => { if (ready) markReady(); }, [ready]);
+  const { navigation: nav, navigationRef: reminderNavigationRef, introductionReady, onReady: onReminderNavigationReady } = useReminderNavigation();
   const insets = useSafeAreaInsets();
+  useEffect(() => {
+    if (!device || !introductionReady || !ready || settings?.setup_complete !== 'true') return;
+    const check = () => {
+      if (!nav.current?.isReady()) return;
+      void device?.shortcut().then(action => {
+        if (action === 'expense' && nav.current?.isReady()) {
+          nav.current.dispatch({ type: 'NAVIGATE', payload: { name: 'TransactionForm', params: { type: 'EXPENSE' } } });
+        }
+      }).catch(() => {});
+    };
+    const sub = AppState.addEventListener('change', status => { if (status === 'active') check(); });
+    check();
+    return () => sub.remove();
+  }, [ready, introductionReady, settings?.setup_complete, nav]);
   useHideStartupSplash(restoreRefreshFailed || (ready && !!settings));
-  if (restoreRefreshFailed) return <Screen><Card><Text>Backup restored. Reload your data to continue.</Text><PrimaryButton title="Retry Reload" onPress={() => { void retryRestoreRefresh().catch(() => showDialog({ title: 'Unable to reload', message: 'Your restored data is saved. Please try reloading again.' })); }} /></Card></Screen>;
+  if (restoreRefreshFailed) return <Screen><Card><Text style={{ color: colors.text }}>Backup restored. Reload your data to continue.</Text><PrimaryButton title="Retry Reload" onPress={() => { void retryRestoreRefresh().catch(() => showDialog({ title: 'Unable to reload', message: 'Your restored data is saved. Please try reloading again.' })); }} /></Card></Screen>;
   if (!ready || !settings) return <LoadingScreen />;
   return (
     <View style={styles.appRoot}>
     <ReminderNavigationReady.Provider value={introductionReady}>
-    <NavigationContainer key={dataEpoch} ref={reminderNavigationRef} onReady={onReminderNavigationReady} theme={navigationTheme}>
+    <NavigationContainer key={dataEpoch} ref={reminderNavigationRef} onReady={onReminderNavigationReady} theme={navigationTheme()}>
       <Stack.Navigator
         detachInactiveScreens={false}
-        screenOptions={stackScreenOptions}
+        screenOptions={{ ...stackScreenOptions, animation: saver ? 'none' : 'default', cardStyleInterpolator: saver ? staticCard : pagerCardStyleInterpolator, cardStyle: { backgroundColor: colors.background } }}
       >
         {settings.setup_complete !== 'true' ? (
           <Stack.Screen name="Onboarding" component={OnboardingScreen} />
@@ -339,6 +369,10 @@ export function AppNavigator() {
             />
             <Stack.Screen name="Split" component={SplitScreen} />
             <Stack.Screen name="GoalDetail" component={GoalDetailScreen} />
+            <Stack.Screen name="Upcoming" component={UpcomingScreen} />
+            <Stack.Screen name="PlanSettings" component={PlanSettings} />
+            <Stack.Screen name="RangeActivity" component={ActivityListScreen} />
+            <Stack.Screen name="HomeBalance" component={HomeBalanceScreen} />
             <Stack.Screen name="Accounts" component={AccountsScreen} />
             <Stack.Screen name="AccountDetail" component={AccountDetailScreen} />
             <Stack.Screen name="AccountEdit" component={AccountEditScreen} />
@@ -354,8 +388,14 @@ export function AppNavigator() {
             />
             <Stack.Screen name="SubscriptionDetail" component={SubscriptionDetailScreen} getId={({ params }) => params && 'subscriptionId' in params && typeof params.subscriptionId === 'string' ? params.subscriptionId : undefined} />
             <Stack.Screen name="AddSubscription" component={AddSubscriptionScreen} />
+            <Stack.Screen name="Report" component={ReportScreen} />
             <Stack.Screen name="Insights" component={InsightsScreen} />
+            <Stack.Screen name="AdjustmentHistory" component={AdjustmentHistoryScreen} />
             <Stack.Screen name="InsightsCategoryDetail" component={InsightsCategoryDetailScreen} />
+            <Stack.Screen name="Notifications" component={NotificationCentre} />
+            <Stack.Screen name="AlertHistory" component={AlertHistory} />
+            <Stack.Screen name="AlertOptions" component={AlertOptionsScreen} />
+            <Stack.Screen name="HomeToolSettings" component={HomeToolSettings} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
             <Stack.Screen name="About" component={AboutScreen} />
           </>
@@ -385,21 +425,25 @@ export const mainTabSceneStyle = {
 };
 
 function MainTabs() {
+  const tabScale=useDisplayScale();
+  const compactTabs=useWindowDimensions().width<370 || tabScale>1.2;
+  const saver = !motionAllowed(usePreferences());
   // Edge-to-edge: keep the tab bar above Android's gesture bar or 3-button navigation.
   const insets = useSafeAreaInsets();
   return (
     <TabSceneContext.Provider value={true}>
     <Tabs.Navigator
       tabBarPosition="bottom"
-      initialLayout={{ width: 390 }}
+      screenListeners={{ tabPress: feedback }}
+      initialLayout={{ width: useWindowDimensions().width }}
       screenOptions={({ route }) => ({
         swipeEnabled: true,
-        animationEnabled: true,
-        lazy: false,
-        sceneStyle: mainTabSceneStyle,
+        animationEnabled: !saver,
+        lazy: true,
+        sceneStyle: { ...mainTabSceneStyle, backgroundColor: colors.background },
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.muted,
-        tabBarPressColor: '#DDE5DC',
+        tabBarPressColor: saver ? 'transparent' : tones.pressed,
         tabBarIndicatorStyle: {
           backgroundColor: colors.primary,
           height: 2,
@@ -419,17 +463,18 @@ function MainTabs() {
         tabBarLabel: ({ color }) => (
           <Text
             numberOfLines={1}
+            maxFontSizeMultiplier={1.15}
             adjustsFontSizeToFit
-            minimumFontScale={0.65}
+            minimumFontScale={0.8}
             style={{ color, fontSize: 10, fontWeight: '600' }}
           >
-            {route.name}
+            {route.name === 'Transactions' && compactTabs ? 'Activity' : route.name}
           </Text>
         ),
         tabBarIcon: ({ color, focused }) => {
           const icons = {
             Home: focused ? 'home' : 'home-outline',
-            Transactions: focused ? 'list' : 'list-outline',
+            Transactions: focused ? 'receipt' : 'receipt-outline',
             Goals: focused ? 'flag' : 'flag-outline',
             People: focused ? 'people' : 'people-outline',
             More: focused ? 'menu' : 'menu-outline',
@@ -650,7 +695,7 @@ export function GoalDetailScreen({ route, navigation }: any) {
   const [account, setAccount] = useState<string | undefined>();
   const [note, setNote] = useState('');
   const form = useSubmitGuard(refresh);
-  useDirtyForm(editing ? !!(name.trim() || target.trim() || targetDate.trim() || account || note.trim()) : !!(amount.trim() || (date && date !== dateKeyToInputDate())), form.isSaving);
+  useDirtyForm(editing ? !!goal && (name.trim() !== goal.name || moneyToMinorUnits(target) !== goal.target_amount_minor || targetDate !== (goal.target_date ? dateKeyToInputDate(goal.target_date) : '') || account !== (goal.linked_account_id ?? undefined) || note.trim() !== (goal.note ?? '')) : !!(amount.trim() || (date && date !== dateKeyToInputDate())), form.isSaving);
   if (!goal)
     return (
       <Screen>
@@ -749,8 +794,8 @@ export function GoalDetailScreen({ route, navigation }: any) {
           of {fmt(goal.target_amount_minor)}
         </Text>
         <ProgressBar value={progress} />
-        <Text>Remaining: {fmt(remaining)}</Text>
-        <Text>Status: {goalStatusLabel(status)}</Text>
+        <Text style={{ color: colors.text }}>Remaining: {fmt(remaining)}</Text>
+        <Text style={{ color: colors.text }}>Status: {goalStatusLabel(status)}</Text>
         <Text style={styles.muted}>
           Target:{' '}
           {goal.target_date
@@ -813,7 +858,16 @@ function OnboardingScreen() {
   const { db, repo, refresh } = useAppData();
   const alert = useThemedAlert();
   const [name, setName] = useState('');
-  const [currency, setCurrency] = useState(defaultCurrency());
+  const [currency, setCurrency] = useState('');
+  const [step,setStep]=useState(1);
+  const [extra,setExtra]=useState(false);
+  const [cashEnabled,setCashEnabled]=useState(true);
+  const [accountName,setAccountName]=useState('');
+  const [opening,setOpening]=useState('');
+  const [kind,setKind]=useState<'BANK'|'CASH'|'OTHER'>('BANK');
+  const [choice,setChoice]=useState('CASH');
+  const extraAccount=extra?{name:accountName,type:kind,opening}:undefined;
+  const setup=()=>({name,currency,startingCash:cashEnabled?cash:'',monthlyPlan:budget,extraAccount,cashEnabled,choice});
   const [cash, setCash] = useState('');
   const [budget, setBudget] = useState('');
   const [saving, setSaving] = useState(false);
@@ -821,17 +875,12 @@ function OnboardingScreen() {
   async function start() {
     if (savingRef.current) return;
     if (!db) return alert('Setup unavailable', 'Please try again.');
-    const validation = validateSetupInput({
-      name,
-      currency,
-      startingCash: cash,
-      monthlyPlan: budget,
-    });
+    const validation = validateSetupInput(setup());
     if (!validation.ok) return alert('Check setup', validation.message);
     savingRef.current = true;
     setSaving(true);
     try {
-      await repo.completeSetup(db, { name, currency, startingCash: cash, monthlyPlan: budget });
+      await repo.completeSetup(db, setup());
       await refresh();
     } catch {
       alert('Setup could not finish', 'Please try again.');
@@ -852,11 +901,9 @@ function OnboardingScreen() {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.formContent}
         >
-          <AppHeader title="Setup" />
-          <Text style={[styles.muted, styles.setupIntro]}>
-            Let&apos;s set up the basics. You can change these later in Settings.
-          </Text>
-          {/* Every section: title, one helper line, then the field — same spacing throughout. */}
+          <AppHeader title={step===1?'Welcome to Walleaf':step===2?'Your accounts':'Spending Plan'} />
+          <Text style={styles.muted}>Step {step} of 3</Text>
+          {step===1 && <>
           <SetupSection title="Your name" helper="Used to personalize the app.">
             <TextField
               placeholder="Your name"
@@ -868,19 +915,31 @@ function OnboardingScreen() {
             <SelectField
               label="Currency"
               showLabel={false}
-              value={currencyRows.find(([id]) => id === currency)?.[1] ?? currency}
+              value={currencyRows.find(([id]) => id === currency)?.[1] ?? 'Select currency'}
               rows={currencyRows}
               onSelect={setCurrency}
             />
           </SetupSection>
-          <SetupSection title="Starting cash balance" helper="How much physical cash do you have right now? This becomes the opening balance of your Cash account.">
+          <PrimaryButton title="Continue" disabled={!name.trim()||!currency} onPress={()=>setStep(2)}/>
+          </>}
+          {step===2 && <>
+          <Picker label="Accounts" value={!extra?'cash':cashEnabled?'both':'other'} rows={[['cash','Cash'],['both','Cash and another account'],['other','Add an account without Cash']]} setValue={id=>{setExtra(id!=='cash');setCashEnabled(id!=='other');setChoice(id==='other'?'EXTRA':'CASH')}}/>
+          {cashEnabled && <SetupSection title="Starting cash balance" helper="Cash you have now.">
             <TextField
               placeholder="e.g. 15,000"
               value={cash}
               onChangeText={setCash}
               keyboardType="decimal-pad"
             />
-          </SetupSection>
+          </SetupSection>}
+          {extra && <>
+            <Picker label="Account type" value={kind} setValue={setKind} rows={accountTypeRows.filter(([id])=>id!=='EWALLET')}/>
+            <TextField label="Account name" value={accountName} onChangeText={setAccountName}/>
+            <TextField label="Opening balance" keyboardType="decimal-pad" value={opening} onChangeText={setOpening}/>
+          </>}
+          <Picker label="Default account" value={choice} setValue={setChoice} rows={[['ASK','None · Ask every time'],...(cashEnabled?[['CASH','Cash']]:[]),...(extra?[['EXTRA',accountName.trim()||'New account']]:[])]}/>
+          </>}
+          {step===3 && <>
           <SetupSection title="Monthly spending plan" helper="How much do you want to spend this month? You can change this later.">
             <TextField
               placeholder="e.g. 50,000"
@@ -889,8 +948,11 @@ function OnboardingScreen() {
               keyboardType="decimal-pad"
             />
           </SetupSection>
-          <PrimaryButton title="Start" onPress={start} disabled={saving || !validateSetupInput({ name, currency, startingCash: cash, monthlyPlan: budget }).ok} />
+          <PrimaryButton title={budget.trim()?'Start':'Skip for now'} onPress={start} disabled={saving || !validateSetupInput(setup()).ok}/>
+          </>}
         </KeyboardSafeScrollView>
+        {step===2 && <PrimaryButton title="Continue" onPress={()=>{const result=validateSetupInput({...setup(),monthlyPlan:''});if(!result.ok)return alert('Check accounts',result.message);setStep(3)}}/>}
+        {step>1 && <SecondaryButton compact title="Back" disabled={saving} onPress={()=>setStep(step-1)}/>}
       </Screen>
     </KeyboardAvoidingView>
   );
@@ -935,6 +997,34 @@ export function HomeScreen({ navigation }: any) {
   const fmtMoney = useMoneyFormat();
   const fmt = (amountMinor: number) => fmtMoney(amountMinor, scoped.currency);
   const [modal, setModal] = useState(false);
+  const { masked, quick, homeBalance, homeSection, collapsed: savedCollapse } = usePreferences();
+  const panels = selectedSections(homeSection);
+  const [activePanel, choosePanel] = useState('');
+  const section = panels.includes(activePanel) ? activePanel : panels[0];
+  const { showDialog } = useAppDialog();
+  const {height} = useWindowDimensions();
+  const collapsed = savedCollapse === 'yes' || (savedCollapse !== 'no' && height < 680);
+  const turn = useTravel(collapsed ? 1 : 0);
+  const toggleSummary = () => {
+    void saveOption('collapsed', collapsed ? 'no' : 'yes', easeLayout).catch(() =>
+      showDialog({ title: 'Could not save card layout', message: 'Please try again.' }));
+  };
+  const buttons = [
+    { route: 'Add', label: 'Add', icon: 'add' },
+    { route: 'Split', label: 'Split', icon: null },
+    ...selectedShortcuts(quick),
+  ] as const;
+  const {width}=useWindowDimensions();
+  const fontScale=useDisplayScale();
+  const compactActions = iconsOnly(buttons.length, width, fontScale);
+  const { accounts = [] } = useAppData();
+  const included = useMemo(() => homeAccounts(accounts, homeBalance, scoped.currency),
+    [accounts, homeBalance, scoped.currency]);
+  const balances = useMemo(() => included.map(a => ({
+    id: a.id, name: a.name, amount: calculateAccountBalance(a, scoped.transactions, scoped.entries),
+  })), [included, scoped]);
+  const separate = balances.length === 1 ? namedAccount(homeBalance) : individual(homeBalance);
+  const hidden = masked === 'yes' && balances.length > 0;
   const [recent, setRecent] = useState<ActivityRow[]>([]);
   const [hasRecentSnapshot, setHasRecentSnapshot] = useState(false);
   const hasRecentSnapshotRef = useRef(false);
@@ -946,13 +1036,14 @@ export function HomeScreen({ navigation }: any) {
   const totalBudget = scoped.budgets.find((b) => !b.category_id)?.amount_minor ?? 0;
   const usage = getBudgetUsagePercentage(totalBudget, spent);
   const allowance = getDailyAllowanceState(totalBudget || null, spent, currentMonth, currentDateKey);
-  // Enough rows for tall screens; ResponsivePreview shows only the whole cards that fit.
+  const remaining = totalBudget <= 0 ? 'No Spending Plan yet' : spent > totalBudget
+    ? fmt(spent - totalBudget) + ' over' : fmt(getBudgetRemaining(totalBudget, spent)) + ' left';
   const recentLimit = 8;
   // Same saved order as the Transactions tab's sort button.
   const recentOrder = activityOrderSetting(settings?.activity_sort_order);
   const greeting = getHomeGreetingCopy(new Date(), settings?.user_name);
   useEffect(() => {
-    if (!db) return;
+    if (!db || section !== 'recent') return;
     let active = true;
     if (!hasRecentSnapshotRef.current) setRecentLoading(true);
     setRecentError(false);
@@ -967,55 +1058,88 @@ export function HomeScreen({ navigation }: any) {
       .catch(() => { if (active) setRecentError(true); })
       .finally(() => { if (active) setRecentLoading(false); });
     return () => { active = false; };
-  }, [db, transactions, entries, groups, recentLimit, recentRetry, recentOrder]);
+  }, [db, transactions, entries, groups, recentLimit, recentRetry, recentOrder, section]);
   return (
     <Screen>
-      <AppHeader title={greeting.primary} />
+      <ScrollView showsVerticalScrollIndicator={false} style={{flex:1}} contentContainerStyle={{width:'100%',maxWidth:560,alignSelf:'center',paddingBottom:24}} keyboardShouldPersistTaps="handled">
+      <AppHeader title={greeting.primary} action={<View style={{ flexDirection: 'row', flexShrink: 0, alignItems: 'center' }}>
+        <AlertBell open={()=>navigation.navigate('Notifications')}/>
+        {balances.length ? <Pressable accessibilityRole="button" accessibilityLabel={hidden ? 'Show Home amounts' : 'Hide Home amounts'} onPress={() => void saveOption('masked', hidden ? 'no' : 'yes', hidden ? easeLayout : undefined).catch(()=>showDialog({title:'Could not save visibility'}))} style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
+        <Ionicons allowFontScaling={false} name={hidden ? 'eye-off-outline' : 'eye-outline'} color={colors.primary} size={22} />
+      </Pressable> : null}</View>} />
       <ReminderIntroduction />
-      <Text style={styles.homeGreetingSubtitle}>{greeting.secondary}</Text>
+      <Text style={styles.homeGreetingSubtitle}>{displayFullDate(currentDateKey)}</Text>
       <CurrencySwitch />
       <CurrencyProvider currency={scoped.currency}>
-      <Card>
-         <View style={styles.rowBetween}>
-          <View>
-            <Text style={styles.muted}>Spent</Text>
+      <Card style={{paddingVertical: spacing.sm}}>
+        <View style={[styles.rowBetween, {alignItems: 'center'}]}>
+          <View style={{ flex: 1 }}>
+            {balances.length > 0 && <Pressable accessibilityRole="button" accessibilityHint="Open accounts"
+              onPress={() => navigation.navigate('Accounts')} style={{ minHeight: 40, justifyContent: 'center' }}>
+              {hidden ? <Text style={styles.body}>••••</Text> : <MotionView trigger={balances.map(a=>a.amount).join(",")}>{separate ?
+                balances.map(a => <View key={a.id} style={[styles.rowBetween,{gap: 6, paddingVertical: 2}]}>
+                  <Text style={[styles.muted, {flex:1}]} numberOfLines={1}>{a.name}</Text>
+                  <Text style={{color: colors.text, fontWeight: '700', maxWidth:'65%'}} adjustsFontSizeToFit numberOfLines={1}>{fmt(a.amount)}</Text>
+                </View>) :
+                <Text adjustsFontSizeToFit numberOfLines={1} style={{ fontSize: 21, fontWeight: '700', color: colors.text }}>{fmt(balances.reduce((sum,a) => sum + a.amount, 0))}</Text>}</MotionView>}
+            </Pressable>}
+            {!hidden && (collapsed || !balances.length) && <Pressable accessibilityRole="button" accessibilityHint="Open spending plan"
+              style={{ minHeight: balances.length ? 36 : 44, justifyContent: 'center' }} onPress={() => navigation.navigate('Budget')}>
+              <Text maxFontSizeMultiplier={1.35} adjustsFontSizeToFit numberOfLines={1} style={totalBudget && spent > totalBudget ? styles.homeOver : styles.body}>{remaining}</Text>
+            </Pressable>}
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel="Toggle spending summary" disabled={hidden} accessibilityState={{ expanded: !collapsed, disabled:hidden }} onPress={toggleSummary} style={{ padding: 12 }}>
+            {!hidden && <Animated.View style={{transform:[{rotate:turn.interpolate({inputRange:[0,1], outputRange:["0deg","180deg"]})}]}}><Ionicons name="chevron-up" color={colors.primary} size={22} /></Animated.View>}
+          </Pressable>
+        </View>
+        {!collapsed && !hidden ? <View>
+         <View style={[styles.rowBetween, {flexWrap:'wrap', gap:8}]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Spent" accessibilityValue={{text:fmt(spent)}}
+            accessibilityHint="Open Insights" onPress={() => navigation.navigate('Insights')} style={{minHeight:48,maxWidth:'100%'}}>
+            <Text style={styles.muted}>{included.length>0 && included.length < accounts.filter(a=>!a.is_archived && a.currency===scoped.currency).length ? 'Spent · all accounts' : 'Spent'} ›</Text>
             <MoneyText amount={spent} />
-          </View>
-          <View>
-            <Text style={styles.muted}>Spending Plan</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Open spending plan" onPress={() => navigation.navigate('Budget')} style={{minHeight:48,maxWidth:'100%'}}>
+            <Text style={styles.muted}>Spending Plan ›</Text>
             <MoneyText amount={totalBudget} />
-          </View>
+          </Pressable>
         </View>
         <ProgressBar value={usage} over={totalBudget > 0 && spent > totalBudget} />
-        <View style={styles.rowBetween}>
-          <Text style={styles.muted}>{totalBudget > 0 || currencies.length < 2 ? `${usage}% used` : ''}</Text>
-          {/* Same wording as the Spending Plan screen: "Rs. X over" once the plan is exceeded. */}
-          <Text style={totalBudget > 0 && spent > totalBudget ? styles.homeOver : styles.muted}>
-            {totalBudget > 0 && spent > totalBudget ? `${fmt(spent - totalBudget)} over` : totalBudget > 0 || currencies.length < 2 ? `${fmt(getBudgetRemaining(totalBudget, spent))} left` : 'No Spending Plan yet'}
-          </Text>
+        <View style={[styles.rowBetween,{flexWrap:'wrap'}]}>
+          <Text style={styles.muted}>{totalBudget > 0 || currencies.length < 2 ? `${spent > 0 && totalBudget > 0 && usage === 0 ? '<1' : usage}% used` : ''}</Text>
+          {balances.length > 0 && <Text style={totalBudget && spent > totalBudget ? styles.homeOver : styles.muted}>{remaining}</Text>}
          </View>
          {allowance.kind === 'available' ? <Text style={styles.muted}>About {fmt(allowance.allowanceMinor)}/day available</Text> : null}
+        </View> : null}
        </Card>
       </CurrencyProvider>
       {/* Raised Material 3 buttons: Add is the main action, Split a lighter tonal one. */}
       <View style={styles.homeActions}>
-        <PressableScale accessibilityRole="button" accessibilityLabel="Add transaction" onPress={() => setModal(true)} android_ripple={{ color: colors.secondary }} containerStyle={[styles.homeActionOuter, elevation.level3]} style={styles.homeActionAdd}>
-          <Ionicons name="add" size={22} color={colors.surface} />
-          <Text style={styles.homeActionAddText}>Add</Text>
-        </PressableScale>
-        <PressableScale accessibilityRole="button" accessibilityLabel="Split an expense" onPress={() => navigation.navigate('Split')} android_ripple={{ color: '#C9D9CF' }} containerStyle={[styles.homeActionOuter, elevation.level1]} style={styles.homeActionSplit}>
-          <Ionicons name="people-outline" size={20} color={tones.onPrimaryContainer} />
-          <Text style={styles.homeActionSplitText}>Split</Text>
-        </PressableScale>
+        {buttons.map(({route, label, icon}) => {
+          const add = route === 'Add';
+          return <PressableScale key={route} accessibilityRole="button"
+            accessibilityLabel={add ? 'Add transaction' : route === 'Split' ? 'Split an expense' : label}
+            onPress={() => add ? setModal(true) : navigation.navigate(route)}
+            android_ripple={{ color: add ? colors.secondary : tones.pressed }}
+            containerStyle={[styles.homeActionOuter, add ? elevation.level3 : elevation.level1]}
+            style={add ? styles.homeActionAdd : styles.homeActionSplit}>
+            {icon ? <Ionicons name={icon} size={compactActions ? 23 : 19} color={add ? colors.surface : tones.onPrimaryContainer} />
+              : <SplitIcon size={compactActions ? 24 : 21} color={tones.onPrimaryContainer} />}
+            {!compactActions && <Text numberOfLines={1} adjustsFontSizeToFit style={[add ? styles.homeActionAddText : styles.homeActionSplitText, {flexShrink:1}]}>{label}</Text>}
+          </PressableScale>;
+        })}
       </View>
+      {panels.length>1 && <PanelSelector panels={panels} active={section} select={choosePanel}/>}
+      <MotionView trigger={section}>
+      {section === 'recent' ? <>
        <View style={styles.rowBetween}>
           <Text style={[styles.homeQuickTitle, { marginTop: spacing.sm, marginBottom: spacing.sm }]}>Recent Activity</Text>
          <Pressable accessibilityRole="button" accessibilityLabel="View all activity" onPress={() => navigation.navigate('Transactions')} style={styles.homeActivityLink}>
            <Text style={styles.homeActivityLinkText}>View all</Text>
          </Pressable>
        </View>
-       {!hasRecentSnapshot && recentLoading ? <EmptyState title="Loading recent activity..." /> : !hasRecentSnapshot && recentError ? <><EmptyState title="Recent activity is unavailable." subtitle="Try again to see your latest activity." /><SecondaryButton title="Retry recent activity" onPress={() => setRecentRetry((value) => value + 1)} /></> : recent.length ? (
-         <ResponsivePreview max={recentLimit}>{recent.map((activity) => (
+       {hidden ? <EmptyState title="Home amounts hidden" subtitle="Tap the eye to show your balances and activity." /> : !hasRecentSnapshot && recentLoading ? <EmptyState title="Loading recent activity..." /> : !hasRecentSnapshot && recentError ? <><EmptyState title="Recent activity is unavailable." subtitle="Try again to see your latest activity." /><SecondaryButton title="Retry recent activity" onPress={() => setRecentRetry((value) => value + 1)} /></> : recent.length ? (
+         <>{recent.map((activity) => (
            <ListRow
              key={activity.id}
              preview
@@ -1039,7 +1163,7 @@ export function HomeScreen({ navigation }: any) {
               />
             }
           />
-         ))}</ResponsivePreview>
+         ))}</>
       ) : (
         <EmptyState
            title="No activity yet."
@@ -1047,6 +1171,11 @@ export function HomeScreen({ navigation }: any) {
          />
        )}
        {hasRecentSnapshot && recentError ? <View accessibilityRole="alert"><Text style={styles.muted}>Could not refresh recent activity. Showing the last update.</Text><SecondaryButton title="Retry recent activity" onPress={() => setRecentRetry((value) => value + 1)} /></View> : null}
+      </> : section === 'none' ? null : hidden ?
+        <EmptyState title="Home amounts hidden" subtitle="Tap the eye to show your balances." /> :
+        <HomeSection scoped={scoped} section={section} navigation={navigation} month={currentMonth} spent={spent} />}
+      </MotionView>
+      </ScrollView>
       <AddModal
         visible={modal}
         close={() => setModal(false)}
@@ -1062,13 +1191,14 @@ function AddModal({ visible, close, navigation }: any) {
     navigation.navigate('TransactionForm', { type: type.toUpperCase() });
   };
   return (
-    <Modal transparent visible={visible} animationType="fade">
-      <Pressable style={styles.overlay} onPress={close}>
+    <Modal transparent visible={visible} onRequestClose={close} animationType={!motionAllowed() ? 'none' : 'fade'}>
+      <View style={styles.overlay}>
+        <Pressable accessibilityLabel="Close Add menu" style={StyleSheet.absoluteFill} onPress={close} />
         <Card style={styles.sheet}>
            <ListRow icon="arrow-up-outline" iconTone="negative" title="Expense" onPress={() => open('Expense')} />
            <ListRow icon="arrow-down-outline" iconTone="positive" title="Income" onPress={() => open('Income')} />
         </Card>
-      </Pressable>
+      </View>
     </Modal>
   );
 }
@@ -1082,11 +1212,12 @@ export function TransactionFormScreen({ navigation, route }: any) {
   const moneyLabel = useMoneyLabel();
   const original = route.params?.transaction as Transaction | undefined;
   const type = (original?.type ?? route.params?.type ?? 'EXPENSE') as TransactionType;
-  const [amount, setAmount] = useState(original ? String(original.amount_minor / 100) : '');
+  const template = !original && type === 'EXPENSE' ? route.params?.favourite : undefined;
+  const [amount, setAmount] = useState(original ? String(original.amount_minor / 100) : template?.amount ?? '');
   const [received, setReceived] = useState(original?.destination_amount_minor ? String(original.destination_amount_minor / 100) : '');
-  const [title, setTitle] = useState(original?.title ?? '');
+  const [title, setTitle] = useState<string>(original?.title ?? template?.title ?? '');
   const [date, setDate] = useState(original ? dateKeyToInputDate(original.occurred_on) : '');
-  const [note, setNote] = useState(original?.note ?? '');
+  const [note, setNote] = useState<string>(original?.note ?? template?.note ?? '');
   const initialAccount = original?.account_id ?? route.params?.accountId ?? defaultAccountId(accounts, settings);
   const initialDest = original?.destination_account_id ?? accounts.find((item) => item.id !== initialAccount)?.id;
   const [account, setAccount] = useState(initialAccount);
@@ -1096,11 +1227,11 @@ export function TransactionFormScreen({ navigation, route }: any) {
   const categoryChoices = original?.category_id && !cats.some((category) => category.id === original.category_id)
     ? [...cats, ...categories.filter((category) => category.id === original.category_id)]
     : cats;
-  const [cat, setCat] = useState(original?.category_id ?? cats[0]?.id);
+  const [cat, setCat] = useState(original?.category_id ?? cats.find(c=>c.id===template?.category)?.id);
   // A new expense can be paid by another person: it becomes your spending and
   // changes what you and that person owe each other. No account money moves.
   const payerChoices = !original && type === 'EXPENSE' ? (people ?? []).filter((person) => !person.is_archived) : [];
-  const [paidBy, setPaidBy] = useState('SELF');
+  const [paidBy, setPaidBy] = useState<string>(template?.payer ?? 'SELF');
   const payer = paidBy === 'SELF' ? undefined : payerChoices.find((person) => person.id === paidBy);
   const [billCurrency, setBillCurrency] = useState(() => accounts.find((item) => item.id === initialAccount)?.currency ?? mainCurrency);
   const recordAccount = (() => {
@@ -1122,10 +1253,11 @@ export function TransactionFormScreen({ navigation, route }: any) {
   const amountCurrency = payer ? billCurrency : fromCurrency;
   const rate = exchange && sentMinor && receivedMinor && sentMinor > 0 && receivedMinor > 0 ? exchangeRateText(fromCurrency, toCurrency, sentMinor, receivedMinor) : '';
   const [baseline] = useState(JSON.stringify([amount, title, date, note, account, dest, cat, received]));
-  const dirty = useDirtyForm(original ? JSON.stringify([amount, title, date, note, account, dest, cat, received]) !== baseline : !!(amount.trim() || received.trim() || title.trim() || note.trim() || (date && date !== dateKeyToInputDate()) || account !== initialAccount || dest !== initialDest || cat !== cats[0]?.id || paidBy !== 'SELF'), form.isSaving);
+  const [initialPayer] = useState(paidBy);
+  const dirty = useDirtyForm(JSON.stringify([amount, title, date, note, account, dest, cat, received]) !== baseline || paidBy!==initialPayer, form.isSaving);
   const save = () => form.submit(async () => {
     try {
-    if (!db || !account) return;
+    if (!db || (!payer && !account)) return;
     const minor = moneyToMinorUnits(amount);
     const dateKey = inputDateToDateKey(date);
     if (!minor || minor <= 0)
@@ -1159,6 +1291,7 @@ export function TransactionFormScreen({ navigation, route }: any) {
       await form.saved('Expense saved', () => dirty.leave(() => navigation.goBack()), true);
       return;
     }
+    if (!account) return;
     const input = {
       type,
       amount_minor: minor,
@@ -1233,6 +1366,7 @@ export function TransactionFormScreen({ navigation, route }: any) {
           rows={accounts.map((a) => [a.id, accountLabel(a)])}
         />
       )}
+      {!original && !payer ? <BalancePreview accountId={account} change={(type === 'INCOME' ? 1 : -1) * moneyToMinorUnits(amount)} /> : null}
       {type === 'TRANSFER' ? (
         <>
           <Picker
@@ -1284,12 +1418,12 @@ export function TransactionFormScreen({ navigation, route }: any) {
           onChangeText={setNote}
         />
       )}
-      <PrimaryButton title="Save" onPress={save} saving={form.saving} disabled={!validMoneyInput(amount) || (exchange && !validMoneyInput(received)) || !inputDateToDateKey(date) || !account || (!!payer && !recordAccount) || (type === 'TRANSFER' ? !dest || dest === account : !cat) || !!(original && moneyToMinorUnits(amount) === original.amount_minor && title.trim() === original.title && note.trim() === (original.note ?? '') && inputDateToDateKey(date) === original.occurred_on && account === original.account_id && (type === 'TRANSFER' ? dest === original.destination_account_id && (!exchange || moneyToMinorUnits(received) === original.destination_amount_minor) : cat === original.category_id))} />
+      <PrimaryButton title="Save" onPress={save} saving={form.saving} disabled={!validMoneyInput(amount) || (exchange && !validMoneyInput(received)) || !inputDateToDateKey(date) || (!payer && !account) || (!!payer && !recordAccount) || (type === 'TRANSFER' ? !dest || dest === account : !cat) || !!(original && moneyToMinorUnits(amount) === original.amount_minor && title.trim() === original.title && note.trim() === (original.note ?? '') && inputDateToDateKey(date) === original.occurred_on && account === original.account_id && (type === 'TRANSFER' ? dest === original.destination_account_id && (!exchange || moneyToMinorUnits(received) === original.destination_amount_minor) : cat === original.category_id))} />
     </FormScreen>
   );
 }
 
-export function BudgetScreen() {
+export function BudgetScreen({ navigation }: any = {}) {
   const { db, repo, categories, refresh, settings } = useAppData();
   // Each currency has its own plan, measured only against spending in that currency.
   const { currency, transactions, budgets } = useCurrencyData();
@@ -1349,7 +1483,7 @@ export function BudgetScreen() {
     finally { if (generation === planReadGeneration.current) setLoadingPlan(false); }
   });
   useEffect(() => { loadSelectedPlan(); }, [db, selectedMonth, budgets, currency]);
-  useDirtyForm(amount !== amountBaseline || !!categoryAmount.trim(), form.isSaving);
+  useDirtyForm(amount !== amountBaseline || (editingBudget ? moneyToMinorUnits(categoryAmount)!==editingBudget.amount_minor || categoryId!==editingBudget.category_id : !!categoryAmount.trim()), form.isSaving);
 
   const totalBudget = planRows.find((budget) => !budget.category_id);
   const categoryBudgets = planRows.filter((budget) => budget.category_id);
@@ -1433,6 +1567,7 @@ export function BudgetScreen() {
 
   return (
     <FormScreen title="Spending Plan">
+      <ListRow card title="Spending Plan settings" icon="settings-outline" onPress={()=>navigation.navigate("PlanSettings")} />
       <CurrencySwitch />
       <CurrencyProvider currency={currency}>
       <View style={styles.planMonthNav}>
@@ -1452,7 +1587,7 @@ export function BudgetScreen() {
         <Text style={styles.sectionSmall}>{displayMonthYear(`${selectedMonth}-01`)} Spending Plan</Text>
         {loadingPlan ? <Text style={styles.muted}>Loading this plan...</Text> : totalBudget ? (
           <>
-            <Text>{fmt(spent)} spent of {fmt(totalBudget.amount_minor)}</Text>
+            <Text style={{ color: colors.text }}>{fmt(spent)} spent · {spent>0 && !usage ? '<1' : usage}% used</Text>
             <ProgressBar value={usage} over={remaining! < 0} />
             <Text style={remaining! < 0 ? styles.warn : styles.muted}>{remaining! < 0 ? `${fmt(Math.abs(remaining!))} over` : `${fmt(remaining!)} remaining`}</Text>
             <Text style={styles.muted}>{dailyText}</Text>
@@ -1463,11 +1598,11 @@ export function BudgetScreen() {
         ) : <EmptyState title="No Spending Plan" subtitle="Set a total below or copy the previous month. You can still add category allocations." />}
       </Card>
       <TextField label={totalBudget ? 'Edit Total Spending Plan' : 'Set Total Spending Plan'} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
-      <PrimaryButton title="Save Spending Plan" onPress={saveMonthly} saving={form.saving} disabled={loadingPlan || !validMoneyInput(amount)} />
+      <PrimaryButton title="Save Spending Plan" onPress={saveMonthly} saving={form.saving} disabled={loadingPlan || !validMoneyInput(amount) || (totalBudget?.ownership==='USER' && moneyToMinorUnits(amount)===totalBudget.amount_minor)} />
       <SecondaryButton title="Copy previous month" onPress={copyPrevious} disabled={form.saving} />
 
       <SectionHeader title="Category Budgets" />
-      {!categoryBudgets.length ? <EmptyState title="No category allocations" subtitle="Add one below to plan how the total may be used." /> : null}
+      {!categoryBudgets.length ? <EmptyState title="No category allocations" subtitle="Category limits are optional. They divide your plan without changing your spending or balance." /> : null}
       {categoryBudgets.map((budget) => {
         const category = categories.find((row) => row.id === budget.category_id);
         const categorySpent = getCategoryExpenseTotal(transactions, selectedMonth, budget.category_id!);
@@ -1477,8 +1612,8 @@ export function BudgetScreen() {
           right={<Text style={categoryRemaining < 0 ? styles.warn : undefined}>{getBudgetUsagePercentage(budget.amount_minor, categorySpent)}%</Text>}
           onPress={() => startEdit(budget)} />;
       })}
-      {totalBudget && unallocated !== null ? (
-        <Card><Text style={unallocated < 0 ? styles.warn : styles.body}>{unallocated < 0 ? `Category budgets are ${fmt(Math.abs(unallocated))} over-allocated.` : `${fmt(unallocated)} remains unallocated.`}</Text></Card>
+      {totalBudget && categoryBudgets.length > 0 && unallocated !== null ? (
+        <Card><Text style={unallocated < 0 ? styles.warn : styles.body}>{unallocated < 0 ? `Category budgets are ${fmt(Math.abs(unallocated))} over-allocated.` : `${fmt(unallocated)} of your plan has no category limit.`}</Text></Card>
       ) : null}
       <Picker label={editingBudget ? 'Category (editing)' : 'Category'} value={categoryId} setValue={setCategoryId}
         rows={(editingBudget && !selectableCategories.some((row) => row.id === editingBudget.category_id)
@@ -1492,7 +1627,7 @@ export function BudgetScreen() {
           <SecondaryButton title={`Use ${fmt(suggestion.averageMinor)}`} onPress={() => setCategoryAmount(String(suggestion.averageMinor / 100))} />
         </> : <Text style={styles.muted}>No personal spending history is available for this category in the previous 3 complete months.</Text>}
       </Card> : null}
-      <PrimaryButton title={editingBudget ? 'Update Category Budget' : 'Add Category Budget'} onPress={saveCategory} saving={form.saving} disabled={!categoryId || !validMoneyInput(categoryAmount)} />
+      <PrimaryButton title={editingBudget ? 'Update Category Budget' : 'Add Category Budget'} onPress={saveCategory} saving={form.saving} disabled={!categoryId || !validMoneyInput(categoryAmount) || (editingBudget?.ownership==='USER' && moneyToMinorUnits(categoryAmount)===editingBudget.amount_minor)} />
       {editingBudget ? <>
         <SecondaryButton title="Cancel editing" onPress={() => { setEditingBudget(null); setCategoryId(''); setCategoryAmount(''); }} />
         <SecondaryButton title="Remove Category Budget" onPress={removeSelectedCategory} disabled={form.saving} />
@@ -1541,7 +1676,7 @@ export function PeopleScreen({ navigation, route }: any) {
     personPanelProgress.stopAnimation();
     Animated.timing(personPanelProgress, {
       toValue: open ? 1 : 0,
-      duration: 180,
+      duration: !motionAllowed() ? 0 : 180,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start(({ finished }) => {
@@ -1719,17 +1854,50 @@ export function PersonDetailScreen({ route, navigation }: any) {
   const form = useSubmitGuard(refresh);
   const fmtMoney = useMoneyFormat();
   const person = allPeople.find((p) => p.id === route.params.personId);
-  const history = entries.filter((e) => e.person_id === person?.id);
+  const history = useMemo(() => entries.filter((e) => e.person_id === person?.id), [entries, person?.id]);
   // Money in different currencies never cancels out: the summary and the
   // Give/Borrow/Settle buttons work in one currency; the switch shows only with several.
   const entryCurrency = (entry: PersonEntry) => accountCurrency.get(entry.account_id) ?? mainCurrency;
-  const personCurrencies = orderCurrencies([mainCurrency, ...history.map(entryCurrency)], mainCurrency);
+  const personCurrencies = useMemo(() => {
+    const codes = new Set([mainCurrency]);
+    for (const entry of history) codes.add(accountCurrency.get(entry.account_id) ?? mainCurrency);
+    return orderCurrencies(codes, mainCurrency);
+  }, [history, accountCurrency, mainCurrency]);
   const [chosenCurrency, setChosenCurrency] = useState<string | null>(null);
   const currency = chosenCurrency && personCurrencies.includes(chosenCurrency) ? chosenCurrency : (person ? balancesOf(person, mainCurrency)[0]?.currency : undefined) ?? mainCurrency;
   const fmt = (amountMinor: number) => fmtMoney(amountMinor, currency);
-  const inCurrency = history.filter((entry) => entryCurrency(entry) === currency);
+  const { given, received } = useMemo(() => {
+    let given = 0, received = 0;
+    for (const entry of history) {
+      if ((accountCurrency.get(entry.account_id) ?? mainCurrency) !== currency) continue;
+      const delta = personEntryDelta(entry.type, entry.amount_minor);
+      if (delta > 0) given += entry.amount_minor;
+      if (delta < 0) received += entry.amount_minor;
+    }
+    return { given, received };
+  }, [history, currency, accountCurrency, mainCurrency]);
   const [scroll] = useState(() => new Animated.Value(0));
   const historyList = useRef<FlatList>(null);
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState('');
+  const [period, setPeriod] = useState('');
+  const [limit, setLimit] = useState(40);
+  const running = useMemo(() => runningBalances(history, accountCurrency, mainCurrency), [history, accountCurrency, mainCurrency]);
+  const periods = useMemo(() => Array.from(new Set(history.map(e => e.occurred_on.slice(0,7))))
+    .map(key => [key, displayMonthYear(key + '-01')]), [history]);
+  const matches = useMemo(() => {
+    const term = query.trim().toLowerCase().replace(/,/g, '');
+    if (!term && !period) return history;
+    return history.filter(e => e.occurred_on.startsWith(period) && [e.title,e.note,e.occurred_on,
+      e.amount_minor / 100,(e.settlement_cash_minor ?? e.amount_minor) / 100,peopleEntryDisplayLabel(e.type)]
+      .join(' ').toLowerCase().includes(term));
+  }, [history, query, period]);
+  const page = useMemo(() => matches.slice(0, limit), [matches,limit]);
+  const resetPage = () => {
+    setLimit(40);
+    historyList.current?.scrollToOffset({ offset: 0, animated: false });
+    setSummaryCollapsed(false); setSummaryInteractive(true);
+  };
   const [bodyHeight, setBodyHeight] = useState(0);
   const [summaryHeight, setSummaryHeight] = useState(0);
   const [controlsHeight, setControlsHeight] = useState(0);
@@ -1746,9 +1914,10 @@ export function PersonDetailScreen({ route, navigation }: any) {
     clearSnapTimer();
     const target = personSnapOffset(offset.current, distance);
     if (target === null || Math.abs(target - offset.current) < 0.5) { finishRest(offset.current); return; }
-    historyList.current?.scrollToOffset({ offset: target, animated: true });
+    historyList.current?.scrollToOffset({ offset: target, animated: motionAllowed() });
+    if (!motionAllowed()) finishRest(target);
   };
-  const expand = () => { clearSnapTimer(); setSummaryInteractive(false); historyList.current?.scrollToOffset({ offset: 0, animated: true }); };
+  const expand = () => { clearSnapTimer(); setSummaryInteractive(false); historyList.current?.scrollToOffset({ offset: 0, animated: motionAllowed() }); if (!motionAllowed()) finishRest(0); };
   useEffect(() => () => { if (snapTimer.current) clearTimeout(snapTimer.current); }, []);
   useEffect(() => { if (!collapsible) scroll.setValue(0); }, [collapsible, scroll]);
   if (!person)
@@ -1775,11 +1944,11 @@ export function PersonDetailScreen({ route, navigation }: any) {
     }
     void form.submit(async () => {
       if (!await confirm({
-        title: 'Archive person?',
+        title: 'Remove from People?',
         message: 'They will be hidden from new entries. Historical records and group references will be kept.',
         destructive: true,
         cancelText: 'Cancel',
-        confirmText: 'Archive',
+        confirmText: 'Remove',
       })) return;
       try {
         await archivePerson(db, person.id, person.updated_at);
@@ -1813,12 +1982,6 @@ export function PersonDetailScreen({ route, navigation }: any) {
       }
     });
   };
-  const given = inCurrency
-    .filter((e) => personEntryDelta(e.type, e.amount_minor) > 0)
-    .reduce((s, e) => s + e.amount_minor, 0);
-  const received = inCurrency
-    .filter((e) => personEntryDelta(e.type, e.amount_minor) < 0)
-    .reduce((s, e) => s + e.amount_minor, 0);
   return (
     <Screen>
       <BackHeader title={person.name} />
@@ -1839,11 +2002,22 @@ export function PersonDetailScreen({ route, navigation }: any) {
         onMomentumScrollEnd={(event) => { offset.current = Math.max(0, event.nativeEvent.contentOffset.y); snap(); }}
         scrollEventThrottle={16}
         removeClippedSubviews={false}
+        windowSize={9}
         showsVerticalScrollIndicator={false}
-        data={history}
+        data={page}
+        keyboardShouldPersistTaps="handled"
+        onEndReachedThreshold={0.5}
+        onEndReached={() => { if (limit < matches.length) setLimit(n => n + 40); }}
         keyExtractor={(item) => item.id}
-        ListEmptyComponent={<EmptyState title="No entries yet." />}
-        renderItem={({ item }) => <ListRow card icon="person-outline" title={item.title} onPress={() => navigation.navigate('ActivityDetail', { kind: 'person', sourceId: item.id })} subtitle={`${peopleEntryDisplayLabel(item.type)} · ${person.name} · ${displayDate(item.occurred_on)}`} right={<MoneyText currency={entryCurrency(item)} amount={personEntryDelta(item.type, item.amount_minor)} type={personEntryDelta(item.type, item.amount_minor) >= 0 ? 'positive' : 'negative'} />} />}
+        ListEmptyComponent={<EmptyState title={query || period ? 'No matching entries.' : 'No entries yet.'} />}
+        renderItem={({ item, index }) => <HistoryRow entry={item} currency={entryCurrency(item)}
+          heading={index === 0 || page[index - 1].occurred_on !== item.occurred_on} after={running.get(item.id) ?? 0}
+          open={() => navigation.navigate('ActivityDetail', { kind: 'person', sourceId: item.id })}
+          repeat={person.is_archived || item.split_group_id || item.type === 'ADJUSTMENT' ? undefined : () => navigation.push('PersonEntryForm', {
+            personId: person.id, action: personEntryDelta(item.type,item.amount_minor) > 0 ? 'GIVE' : 'BORROW',
+            amountMinor: item.settlement_cash_minor ?? item.amount_minor, currency: entryCurrency(item),
+            repeatAccount: item.account_id, repeatTitle: item.title,
+          })} />}
       />
       {/* Starts one gap higher (over the summary's empty bottom margin), so once collapsed it meets the name bar and no history shows between them. */}
       <Animated.View pointerEvents="box-none" style={{ position: 'absolute', top: Math.max(0, summaryHeight - spacing.sm), paddingTop: spacing.sm, left: 0, right: 0, backgroundColor: colors.background, transform: [{ translateY: controlsTranslation }] }}>
@@ -1875,7 +2049,19 @@ export function PersonDetailScreen({ route, navigation }: any) {
         /></View>
       </View>
        </> : <Card><Text style={styles.muted}>Archived people remain available in historical records and groups.</Text><SecondaryButton title="Restore Person" disabled={form.saving} onPress={restore} /></Card>}
-      <SectionHeader title="History" />
+      <View style={styles.rowBetween}>
+        <SectionHeader title="History" info="Search by title, date or amount. Tap or swipe left for details. Swipe right on a payment to prefill a new Give or Receive form. The balance shown is after each entry." />
+        <Pressable accessibilityRole="button" accessibilityLabel="Search and filter history" accessibilityState={{ expanded: searching }}
+          onPress={() => { setSearching(!searching); setQuery(''); setPeriod(''); resetPage(); }} style={{ padding: 12 }}>
+          <Ionicons name={searching ? 'close' : 'search'} size={22} color={colors.primary} />
+        </Pressable>
+      </View>
+      {searching ? <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+        <View style={{ flex: 1 }}><TextField placeholder="Search history" value={query} onChangeText={v => { setQuery(v); resetPage(); }} /></View>
+        <View style={{ flex: 1 }}><SelectField label="Month" showLabel={false} selectedId={period}
+          value={period ? displayMonthYear(period + '-01') : 'All months'} rows={[['','All months'], ...periods]}
+          onSelect={v => { setPeriod(v); resetPage(); }} /></View>
+      </View> : null}
       </View>
       </Animated.View>
       {collapsible ? <PersonCapsule name={person.name} balance={balance} amount={fmt(Math.abs(balance))} scroll={scroll} distance={distance} collapsed={summaryCollapsed} interactive={summaryInteractive} onExpand={expand} /> : null}
@@ -1938,36 +2124,41 @@ export function PersonEntryFormScreen({ route, navigation }: any) {
   // The money is in the chosen account's currency and is matched only against the
   // balance in that currency. Person Detail sends the currency it was showing.
   const requestedCurrency: string | undefined = editing ? accountCurrency.get(editing.account_id) : route.params?.currency;
-  const preferredAccount = defaultAccountId(accounts, settings);
-  const initialAccount = editing?.account_id ?? (requestedCurrency && accountCurrency.get(preferredAccount ?? '') !== requestedCurrency
+  const preferredAccount = accounts.find(a => a.id === route.params?.repeatAccount && !a.is_archived)?.id ?? defaultAccountId(accounts, settings);
+  const initialAccount = editing?.account_id ?? (settings?.default_account_id!=='ASK' && requestedCurrency && accountCurrency.get(preferredAccount ?? '') !== requestedCurrency
     ? accounts.find((a) => a.currency === requestedCurrency)?.id ?? preferredAccount
     : preferredAccount);
   const initial = {
     amount: editing ? String(editing.amount_minor / 100) : route.params?.amountMinor ? String(route.params.amountMinor / 100) : '',
-    title: editing?.title ?? '',
+    title: editing?.title ?? route.params?.repeatTitle ?? '',
     account: initialAccount,
     date: editing ? dateKeyToInputDate(editing.occurred_on) : settlement ? dateKeyToInputDate() : '',
   };
   const [amount, setAmount] = useState(initial.amount);
   const [title, setTitle] = useState(initial.title);
   const [account, setAccount] = useState(initial.account);
-  const currency = (account ? accountCurrency.get(account) : undefined) ?? requestedCurrency ?? mainCurrency;
+  const currency = settlement && requestedCurrency ? requestedCurrency : (account ? accountCurrency.get(account) : undefined) ?? requestedCurrency ?? mainCurrency;
   const fmt = (amountMinor: number) => fmtMoney(amountMinor, currency);
   const listedBalance = person ? balancesOf(person, mainCurrency).find((item) => item.currency === currency)?.amountMinor ?? 0 : 0;
   const expectedBalance = route.params?.expectedBalanceMinor != null && (route.params?.currency ?? mainCurrency) === currency ? route.params.expectedBalanceMinor as number : listedBalance;
+  const [adjust, setAdjust] = useState(false);
+  const due = Math.abs(expectedBalance);
+  const cash = moneyToMinorUnits(amount);
+  const differs = settlement && due > 0 && validMoneyInput(amount) && cash !== due;
+  const adjusting = differs && adjust;
+  const summary = adjusting ? settlementSummary(action === 'BORROW', due, cash, currency) : '';
   const actionLabel = peopleActionLabel(expectedBalance, action);
   // An edit keeps its currency, and a settlement pays the balance in the currency
   // it was opened for: only accounts in that currency can hold it.
   const sameCurrencyAccounts = accounts.filter((a) => a.currency === requestedCurrency || a.id === editing?.account_id);
-  const accountChoices = editing || (settlement && requestedCurrency && sameCurrencyAccounts.length) ? sameCurrencyAccounts : accounts;
+  const accountChoices = editing || (settlement && requestedCurrency) ? sameCurrencyAccounts : accounts;
   const [date, setDate] = useState(initial.date);
   const form = useSubmitGuard(refresh);
   const { confirm } = useAppDialog();
   const confirmOutflow = useConfirmOutflow();
   const editChanged = !!editing && (amount !== initial.amount || title !== initial.title || account !== initial.account || date !== initial.date);
-  const dirty = useDirtyForm(editing
-    ? editChanged
-    : !!(amount.trim() || title.trim() || (date && date !== dateKeyToInputDate()) || account !== initial.account), form.isSaving);
+  const [originalFields]=useState(JSON.stringify([initial.amount,initial.title,initial.date,initial.account,false]));
+  const dirty = useDirtyForm(editing ? editChanged : JSON.stringify([amount,title,date,account,adjusting])!==originalFields, form.isSaving);
   const saveEdit = (entry: PersonEntry) => form.submit(async () => {
     if (!db || !person || !account) return;
     const minor = moneyToMinorUnits(amount);
@@ -2003,10 +2194,16 @@ export function PersonEntryFormScreen({ route, navigation }: any) {
         'Invalid date',
         'Use DD-MM-YYYY, for example 09-09-2026.',
       );
+    if (adjusting && !await confirm({
+      title: 'Settle in full?',
+      message: `${summary} Your balance with ${person.name} in ${currency} will be zero.`,
+      confirmText: 'Settle in full',
+    })) return;
+    const cleared = adjusting ? due : minor;
     const resolved = resolvePeopleAction(
       expectedBalance,
       action,
-      minor,
+      cleared,
     );
     const crossing = detectBalanceCrossing(
       expectedBalance,
@@ -2021,7 +2218,9 @@ export function PersonEntryFormScreen({ route, navigation }: any) {
       await recordPeopleAction(db, {
         personId: person.id,
         action,
-        amountMinor: minor,
+        settlement,
+        amountMinor: cleared,
+        settlementCashMinor: adjusting ? minor : undefined,
         accountId: account,
         title,
         occurredOn: dateKey,
@@ -2038,7 +2237,7 @@ export function PersonEntryFormScreen({ route, navigation }: any) {
         {editing
           ? `Changing the amount, account or date updates ${person?.name ?? 'this person'}'s balance and the account together.`
           : settlement
-          ? `You can settle up to ${fmt(Math.abs(expectedBalance))}. You can change the amount for a partial settlement.`
+          ? `${balanceStatus(expectedBalance, person?.name)} ${fmt(due)}. Enter the actual amount ${action === 'GIVE' ? 'paid' : 'received'}.`
           : action === 'GIVE'
           ? 'Money leaves your account and appears as Given in People history.'
           : 'Money comes into your account and appears as Received in People history.'}
@@ -2050,6 +2249,11 @@ export function PersonEntryFormScreen({ route, navigation }: any) {
         onChangeText={setAmount}
         keyboardType="decimal-pad"
       />
+      {differs ? <Card>
+        <Text style={{ color: colors.text }}>{adjusting ? summary : cash < due ? `${fmt(due - cash)} will remain due.` : `The balance will switch sides by ${fmt(cash - due)}.`}</Text>
+        <SecondaryButton title={adjusting ? 'Keep the difference open' : 'Settle in full and adjust difference'} onPress={() => setAdjust(!adjust)} />
+      </Card> : null}
+      {settlement && !accountChoices.length ? <Text style={{ color: colors.text }}>Choose an active {currency} account before settling.</Text> : null}
       <TextField
         label="Description"
         placeholder="What was the money for?"
@@ -2062,13 +2266,14 @@ export function PersonEntryFormScreen({ route, navigation }: any) {
         setValue={setAccount}
         rows={accountChoices.map((a) => [a.id, accountLabel(a)])}
       />
+      {!editing ? <BalancePreview accountId={account} change={action === 'GIVE' ? -cash : cash} /> : null}
       <TextField
         label="Date"
         placeholder="DD-MM-YYYY"
         value={date}
         onChangeText={setDate}
       />
-      <PrimaryButton title={editing ? 'Save Changes' : settlement ? 'Confirm Settlement' : 'Save'} onPress={save} saving={form.saving} disabled={!person || !account || !validMoneyInput(amount) || !inputDateToDateKey(date) || (!!editing && !editChanged)} />
+      <PrimaryButton title={editing ? 'Save Changes' : settlement ? 'Confirm Settlement' : 'Save'} onPress={save} saving={form.saving} disabled={!person || !account || !accountChoices.some((a) => a.id === account) || !validMoneyInput(amount) || !inputDateToDateKey(date) || (!!editing && !editChanged)} />
     </FormScreen>
   );
 }
@@ -2088,29 +2293,13 @@ export function AccountsScreen({ navigation }: any) {
   const [choosingCurrency, setChoosingCurrency] = useState(false);
   const showCurrency = multiCurrency || choosingCurrency || currency !== mainCurrency;
   const [opening, setOpening] = useState('');
-  const [moveAmount, setMoveAmount] = useState('');
-  const [receivedAmount, setReceivedAmount] = useState('');
-  const [fromAccount, setFromAccount] = useState<string | undefined>(defaultAccountId(accounts, settings));
-  const [toAccount, setToAccount] = useState<string | undefined>(accounts.find((a) => a.id !== defaultAccountId(accounts, settings))?.id);
-  const [moveBaseline, setMoveBaseline] = useState(`${fromAccount ?? ''}|${toAccount ?? ''}`);
+  const {accountOrder=''}=usePreferences();
+  const sortedIds=accountOrder.split(',').filter(id=>accounts.some(a=>a.id===id));
+  const ids=[...sortedIds,...accounts.map(a=>a.id).filter(id=>!sortedIds.includes(id))];
+  const [adding,setAdding] = useState(false);
+  const [managing,setManaging] = useState(false);
   const form = useSubmitGuard(refresh);
-  const confirmOutflow = useConfirmOutflow();
-  useDirtyForm(!!(name.trim() || opening.trim() || moveAmount.trim() || receivedAmount.trim() || type !== 'BANK' || currency !== mainCurrency) || `${fromAccount ?? ''}|${toAccount ?? ''}` !== moveBaseline, form.isSaving);
-  useEffect(() => {
-    const from = accounts.some((a) => a.id === fromAccount) ? fromAccount : defaultAccountId(accounts, settings);
-    const to = accounts.some((a) => a.id === toAccount && a.id !== from)
-      ? toAccount : accounts.find((a) => a.id !== from)?.id;
-    if (from === fromAccount && to === toAccount) return;
-    // A chosen account that was archived is replaced automatically: not an unsaved edit.
-    if (`${fromAccount ?? ''}|${toAccount ?? ''}` === moveBaseline) setMoveBaseline(`${from ?? ''}|${to ?? ''}`);
-    setFromAccount(from);
-    setToAccount(to);
-  }, [accounts, fromAccount, toAccount, settings, moveBaseline]);
-  useEffect(() => {
-    // Adding the second account initializes To automatically, not as a user edit.
-    if (!moveBaseline.split('|')[1] && toAccount)
-      setMoveBaseline(`${fromAccount ?? ''}|${toAccount}`);
-  }, [moveBaseline, fromAccount, toAccount]);
+  const accountDirty=useDirtyForm(adding && !!(name.trim() && name.trim()!==defaultAccountNameForType(type) || opening.trim() || currency !== mainCurrency),form.isSaving);
   const save = () => form.submit(async () => {
     if (!db) return alert('Accounts unavailable', 'Please try again.');
     const cleanName = name.trim();
@@ -2131,98 +2320,42 @@ export function AccountsScreen({ navigation }: any) {
         opening_balance_minor: minor,
         currency,
       });
-    await form.saved('Account saved', () => { setName(''); setOpening(''); setType('BANK'); setCurrency(mainCurrency); setChoosingCurrency(false); });
+    await form.saved('Account saved', () => { setName(''); setOpening(''); setType('BANK'); setCurrency(mainCurrency); setChoosingCurrency(false); setAdding(false); });
   });
   // One section per currency: its accounts and their total. Currencies are never added together.
   const accountTotals = accountTotalsByCurrency(accounts, transactions, entries);
   const sections = orderCurrencies(accounts.map((a) => a.currency), mainCurrency)
-    .map((code) => ({ code, accounts: accounts.filter((a) => a.currency === code), totalMinor: accountTotals.find((total) => total.currency === code)?.amountMinor ?? 0 }));
+    .map((code) => ({ code, accounts: accounts.filter((a) => a.currency === code).sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id)), totalMinor: accountTotals.find((total) => total.currency === code)?.amountMinor ?? 0 }));
   const defaultId = defaultAccountId(accounts, settings);
   const chooseDefault = (id: string) => {
     if (!db || id === defaultId) return;
     void repo.setSetting(db, 'default_account_id', id).then(refresh).catch(() => alert('Default not saved', 'Please try again.'));
   };
-  const from = accounts.find((a) => a.id === fromAccount);
-  const to = accounts.find((a) => a.id === toAccount);
-  // A move between currencies is an exchange: the user types exactly what left and what arrived.
-  const exchange = !!from && !!to && from.currency !== to.currency;
-  const sentMinor = moneyToMinorUnits(moveAmount);
-  const receivedMinor = moneyToMinorUnits(receivedAmount);
-  const rate = exchange && sentMinor && receivedMinor && sentMinor > 0 && receivedMinor > 0 ? exchangeRateText(from.currency, to.currency, sentMinor, receivedMinor) : '';
-  const moveMoney = () => form.submit(async () => {
-    if (!db) return alert('Accounts unavailable', 'Please try again.');
-    if (!fromAccount || !toAccount || !from || !to)
-      return alert('Missing accounts', 'Choose both From and To accounts.');
-    const minor = moneyToMinorUnits(moveAmount);
-    if (!Number.isSafeInteger(minor) || minor <= 0)
-      return alert(
-        'Invalid amount',
-        'Enter an amount greater than zero.',
-      );
-    if (fromAccount === toAccount)
-      return alert(
-        'Choose different accounts',
-        'Move Money needs two different accounts.',
-      );
-    const received = exchange ? moneyToMinorUnits(receivedAmount) : null;
-    if (exchange && (!Number.isSafeInteger(received) || !received || received <= 0))
-      return alert('Amount received needed', `Enter how much arrived in ${to.name} (${to.currency}), after any exchange fee.`);
-    if (!await confirmOutflow(fromAccount, minor)) return;
-      await repo.saveTransaction(db, {
-        type: 'TRANSFER',
-        amount_minor: minor,
-        account_id: fromAccount,
-        destination_account_id: toAccount,
-        destination_amount_minor: received,
-        category_id: null,
-        title: exchange ? 'Currency exchange' : 'Move Money',
-        note: null,
-        occurred_on: todayLocal(),
-        source: 'MANUAL',
-      });
-    await form.saved(exchange ? 'Exchange recorded' : 'Money moved', () => { setMoveAmount(''); setReceivedAmount(''); setMoveBaseline(`${fromAccount}|${toAccount}`); });
-  });
   return (
     <FormScreen title="Accounts">
-      {sections.map((section) => (
-        <View key={section.code}>
-          {sections.length > 1 ? <SectionHeader title={currencyRows.find(([code]) => code === section.code)?.[1] ?? section.code} /> : null}
-          {section.accounts.map((a) => (
-            <ListRow
-              key={a.id}
-              card
-              icon={accountIcon(a.type)}
-              title={a.name}
-              subtitle={accounts.length > 1 && a.id === defaultId ? `${formatAccountType(a.type)} · Default` : formatAccountType(a.type)}
-              onPress={() => navigation.navigate('AccountDetail', { accountId: a.id })}
-              right={
-                <Text style={{ color: colors.text, fontWeight: '700' }}>{formatMoney(calculateAccountBalance(a, transactions, entries), a.currency)}</Text>
-              }
-            />
-          ))}
-          <View style={[styles.rowBetween, { paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border }]}><Text style={styles.sectionSmall}>{sections.length > 1 ? `Total ${section.code}` : 'Total'}</Text><Text style={styles.sectionSmall}>{formatMoney(section.totalMinor, section.code)}</Text></View>
-        </View>
-      ))}
-      {accounts.length > 1 ? (
-        <Picker
-          label="Default account"
-          info="Picked first in new expenses, income, People entries and splits. You can still choose another account each time."
-          value={defaultId}
-          setValue={chooseDefault}
-          rows={accounts.map((a) => [a.id, accountLabel(a), accountIcon(a.type)])}
-        />
-      ) : null}
-      <ArchivedAccountsPanel navigation={navigation} />
-      <SectionHeader title="Add Account" />
-      <Picker
+      <View style={{flexDirection:'row',gap:8}}>
+        <View style={{flex:1}}><SecondaryButton title="Account settings" compact onPress={()=>setManaging(!managing)}/></View>
+        <View style={{flex:1}}><PrimaryButton compact title="+ Add account" onPress={()=>setAdding(true)}/></View>
+      </View>
+      {managing && <>
+        <BalanceLink open={() => navigation.navigate('HomeBalance')} />
+        <Picker label="Default account" value={defaultId ?? 'ASK'} setValue={chooseDefault}
+          rows={[['ASK','None · Ask every time'],...accounts.map(a=>[a.id,accountLabel(a),accountIcon(a.type)])]}/>
+        <ListRow card title="Balance alerts" onPress={()=>navigation.navigate('AlertOptions',{page:'accounts'})}/>
+        {accounts.length>1&&<Picker label="Move account to first position" value={ids[0]} rows={ids.map(id=>[id,accountLabel(accounts.find(a=>a.id===id)!)])} setValue={id=>void saveOption('accountOrder',[id,...ids.filter(i=>i!==id)].join(',')).catch(()=>alert('Order unavailable','Try again.'))}/>}
+        <ArchivedAccountsPanel navigation={navigation} />
+      </>}
+      {adding && <>
+        <SectionHeader title="Add Account" />
+              <Picker
         label="Account type"
         value={type}
         setValue={(value) => {
           const nextType = value as AccountType;
           setType(nextType);
-          if (!name.trim()) setName(defaultAccountNameForType(nextType));
+          if (!name.trim() || name===defaultAccountNameForType(type)) setName(defaultAccountNameForType(nextType));
         }}
-        rows={accountTypeRows}
+        rows={accountTypeRows.filter(([id])=>id!=='EWALLET')}
       />
       <TextField
         label="Account name"
@@ -2250,51 +2383,27 @@ export function AccountsScreen({ navigation }: any) {
         keyboardType="decimal-pad"
       />
       <PrimaryButton title="Add Account" onPress={save} saving={form.saving} disabled={!name.trim() || !validMoneyInput(opening, { optional: true, allowZero: true })} />
-      <SectionHeader title="Move Money" info={multiCurrency ? 'Moving money between accounts in different currencies records an exchange: type the amount that left and the exact amount that arrived after any fee. Nothing is converted for you, and it does not count as spending or income.' : undefined} />
-      <Text style={styles.muted}>
-        Move money between your own accounts. This does not affect spending
-        plan, income, or People.
-      </Text>
-      {accounts.length < 2 ? (
-        <Card>
-          <Text style={styles.muted}>
-            Add another account to move money between your accounts.
-          </Text>
-        </Card>
-      ) : (
-        <>
-          <TextField
-            label={exchange && from ? `Amount sent (${currencySymbol(from.currency)})` : 'Amount'}
-            placeholder="10000"
-            value={moveAmount}
-            onChangeText={setMoveAmount}
-            keyboardType="decimal-pad"
-          />
-          <Picker
-            label="From"
-            value={fromAccount}
-            setValue={setFromAccount}
-            rows={accounts.map((a) => [a.id, accountLabel(a)])}
-          />
-          <Picker
-            label="To"
-            value={toAccount}
-            setValue={setToAccount}
-            rows={accounts.map((a) => [a.id, accountLabel(a)])}
-          />
-          {exchange && to ? <>
-            <TextField
-              label={`Amount received (${currencySymbol(to.currency)})`}
-              placeholder="After any exchange fee"
-              value={receivedAmount}
-              onChangeText={setReceivedAmount}
-              keyboardType="decimal-pad"
+<SecondaryButton title="Cancel" onPress={()=>accountDirty.discard(()=>{setName("");setOpening("");setCurrency(mainCurrency);setType("BANK");setAdding(false)})}/>
+      </>}
+      {sections.map((section) => (
+        <View key={section.code}>
+          {sections.length > 1 ? <SectionHeader title={currencyRows.find(([code]) => code === section.code)?.[1] ?? section.code} /> : null}
+          {section.accounts.map((a) => (
+            <ListRow
+              key={a.id}
+              card
+              icon={accountIcon(a.type)}
+              title={a.name}
+              subtitle={[a.name.toLowerCase()===formatAccountType(a.type).toLowerCase()?'':formatAccountType(a.type),accounts.length>1&&a.id===defaultId?'Default':''].filter(Boolean).join(' · ')}
+              onPress={() => navigation.navigate('AccountDetail', { accountId: a.id })}
+              right={
+                <Text style={{ color: colors.text, fontWeight: '700' }}>{formatMoney(calculateAccountBalance(a, transactions, entries), a.currency)}</Text>
+              }
             />
-            {rate ? <Text style={styles.muted}>{rate}</Text> : null}
-          </> : null}
-          <PrimaryButton title={exchange ? 'Record Exchange' : 'Move Money'} onPress={moveMoney} saving={form.saving} disabled={!validMoneyInput(moveAmount) || (exchange && !validMoneyInput(receivedAmount)) || !fromAccount || !toAccount || fromAccount === toAccount} />
-        </>
-      )}
+          ))}
+          <View style={[styles.rowBetween, { paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border }]}><Text style={styles.sectionSmall}>{sections.length > 1 ? `Total ${section.code}` : 'Total'}</Text><Text style={styles.sectionSmall}>{formatMoney(section.totalMinor, section.code)}</Text></View>
+        </View>
+      ))}
     </FormScreen>
   );
 }
@@ -2309,7 +2418,7 @@ export function CategoriesScreen() {
   const [editName, setEditName] = useState('');
   const form = useSubmitGuard(refresh);
   const selected = categories.find((category) => category.id === selectedId);
-  const dirty = useDirtyForm(!!name.trim() || type !== 'EXPENSE' || !!(selected && editName.trim() !== selected.name), form.isSaving);
+  const dirty = useDirtyForm(!!name.trim() || !!(selected && editName.trim() !== selected.name), form.isSaving);
   const save = () => form.submit(async () => {
     if (!db || !name.trim())
       return alert('Name required', 'Do not use an empty category name.');
@@ -2320,11 +2429,11 @@ export function CategoriesScreen() {
       alert('Could not save category', error instanceof Error && error.message === 'CATEGORY_NAME_EXISTS' ? 'A category with this name is already reserved.' : error instanceof Error ? error.message : 'Please try again.');
     }
   });
-  const closeEditor = () => { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); setSelectedId(null); };
+  const closeEditor = () => { if (motionAllowed()) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); setSelectedId(null); };
   const open = (category: typeof categories[number]) => {
     if (form.isSaving()) return;
     dirty.discard(() => {
-      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+      if (motionAllowed()) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setSelectedId(selectedId === category.id ? null : category.id); setEditName(category.name);
     });
   };
@@ -2414,10 +2523,10 @@ export function AddSubscriptionScreen({ navigation }: any) {
   const [reminderEnabled, setReminderEnabled] = useState('1');
   const [reminderDays, setReminderDays] = useState('3');
   const [start, setStart] = useState('');
-  const [cat, setCat] = useState(expenseCats[0]?.id);
+  const [cat, setCat] = useState<string>();
   const [account, setAccount] = useState(defaultAccountId(accounts, settings));
   const form = useSubmitGuard(refresh);
-  const dirty = useDirtyForm(!!(name.trim() || amount.trim() || frequency !== 'MONTHLY' || interval !== '3' || reminderEnabled !== '1' || reminderDays !== '3' || cat !== expenseCats[0]?.id || account !== defaultAccountId(accounts, settings) || (start && start !== dateKeyToInputDate())), form.isSaving);
+  const dirty = useDirtyForm(!!(name.trim() || amount.trim() || frequency !== 'MONTHLY' || interval !== '3' || reminderEnabled !== '1' || reminderDays !== '3' || !!cat || account !== defaultAccountId(accounts, settings) || (start && start !== dateKeyToInputDate())), form.isSaving);
   const reminderWarning = useReminderSelectionWarning({ name, kind: 'subscription', enabled: reminderEnabled, days: reminderDays, create: true, save: () => save() });
   const fmt = (amountMinor: number) => fmtMoney(amountMinor, accountCurrency.get(account ?? ''));
   const save = () => form.submit(async () => {
@@ -2572,10 +2681,10 @@ export function AddPlannedPaymentScreen({ navigation }: any) {
   const [reminderEnabled, setReminderEnabled] = useState('0');
   const [reminderDays, setReminderDays] = useState('3');
   const cats = categories.filter((c) => c.type === type && !c.is_archived);
-  const [cat, setCat] = useState(cats[0]?.id);
+  const [cat, setCat] = useState<string>();
   const [account, setAccount] = useState(defaultAccountId(accounts, settings));
   const form = useSubmitGuard(refresh);
-  const dirty = useDirtyForm(!!(name.trim() || amount.trim() || type !== 'EXPENSE' || recurrence !== 'NONE' || interval !== '3' || note.trim() || reminderEnabled !== '0' || reminderDays !== '3' || cat !== cats[0]?.id || account !== defaultAccountId(accounts, settings) || (date && date !== dateKeyToInputDate())), form.isSaving);
+  const dirty = useDirtyForm(!!(name.trim() || amount.trim() || type !== 'EXPENSE' || recurrence !== 'NONE' || interval !== '3' || note.trim() || reminderEnabled !== '0' || reminderDays !== '3' || !!cat || account !== defaultAccountId(accounts, settings) || (date && date !== dateKeyToInputDate())), form.isSaving);
   const reminderWarning = useReminderSelectionWarning({ name, kind: type === 'INCOME' ? 'planned_income' : 'planned_expense', enabled: reminderEnabled, days: reminderDays, create: true, save: () => save() });
   const save = () => form.submit(async () => {
     if (!db || !name.trim() || !cat || !account)
@@ -2628,7 +2737,7 @@ export function AddPlannedPaymentScreen({ navigation }: any) {
         setValue={(value) => {
           const nextType = value as 'EXPENSE' | 'INCOME';
           setType(nextType);
-          setCat(categories.find((c) => c.type === nextType && !c.is_archived)?.id ?? '');
+          setCat(undefined);
         }}
         rows={[
           ['EXPENSE', 'Expense'],
@@ -2691,109 +2800,76 @@ export function AddPlannedPaymentScreen({ navigation }: any) {
 }
 
 function MoreScreen({ navigation }: any) {
-  return (
-    <Screen>
-      <AppHeader title="More" />
-      <ListRow
-        card
-        icon="wallet-outline"
-        title="Accounts"
-        onPress={() => navigation.navigate('Accounts')}
+  return <Screen scroll>
+    <AppHeader title="More" />
+    <ListRow card icon="pie-chart-outline" title="Spending Plan" onPress={() => navigation.navigate('Budget')} />
+    <ListRow card icon="calendar-outline" title="Upcoming" subtitle="Planned payments and subscriptions" onPress={() => navigation.navigate('Upcoming')} />
+    <ListRow card icon="stats-chart-outline" title="Insights" subtitle="Monthly reports, adjustments and exports" onPress={() => navigation.navigate('Insights')} />
+    <ListRow card icon="settings-outline" title="Settings" subtitle="Appearance, privacy and backups" onPress={() => navigation.navigate('Settings')} />
+  </Screen>;
+}
+
+function PlanSettings({navigation}:any){
+ const {db,settings,repo,refresh}=useAppData();
+ const [threshold,setThreshold]=useState(settings?.budget_alert_threshold??'80');
+ const [autoCopyBudget,setAutoCopyBudget]=useState(settings?.budget_auto_copy_enabled??'false');
+ const form=useSubmitGuard(refresh);
+ const changed=threshold.trim()!==(settings?.budget_alert_threshold??'80')||autoCopyBudget!==(settings?.budget_auto_copy_enabled??'false');
+ const dirty=useDirtyForm(changed,form.isSaving);
+ const valid=/^([1-9]\d?|100)$/.test(threshold.trim());
+ return <FormScreen title="Plan settings">
+       <TextField
+        label="Budget warning threshold (%)" info="This controls the in-app budget warning. Set notification milestones separately below."
+        value={threshold}
+        onChangeText={setThreshold}
+        keyboardType="number-pad"
       />
-      <ListRow
-        card
-        icon="pie-chart-outline"
-        title="Budget / Spending Plan"
-        onPress={() => navigation.navigate('Budget')}
+      <SettingSelectRow
+        title="Automatically use last month's Spending Plan"
+        value={autoCopyBudget}
+        rows={[["false", "Off"], ["true", "On"]]}
+        onSelect={setAutoCopyBudget}
+        info="When on, the app copies available plan amounts once on the first load of an empty new month. Existing and removed budgets are never overwritten."
       />
-      <ListRow
-        card
-        icon="pricetags-outline"
-        title="Categories"
-        onPress={() => navigation.navigate('Categories')}
-      />
-      <ListRow
-        card
-        icon="calendar-outline"
-        title="Planned Payments"
-        onPress={() => navigation.navigate('Planned')}
-      />
-      <ListRow
-        card
-        icon="repeat-outline"
-        title="Subscriptions"
-        onPress={() => navigation.navigate('Subscriptions')}
-      />
-      <ListRow
-        card
-        icon="stats-chart-outline"
-        title="Insights"
-        onPress={() => navigation.navigate('Insights')}
-      />
-      <ListRow
-        card
-        icon="settings-outline"
-        title="Settings"
-        onPress={() => navigation.navigate('Settings')}
-      />
-      <ListRow card icon="information-circle-outline" title="About" onPress={() => navigation.navigate('About')} />
-    </Screen>
-  );
+
+ <PrimaryButton title="Save settings" disabled={!valid || !changed} saving={form.saving} onPress={()=>form.submit(async()=>{
+ if(!db||!valid)return;
+ await db.withExclusiveTransactionAsync(async txn=>{
+ await repo.setSetting(txn,'budget_alert_threshold',threshold.trim());
+ await repo.setSetting(txn,'budget_auto_copy_enabled',autoCopyBudget);
+ });
+ await form.saved('Plan settings saved',()=>dirty.leave(()=>navigation.goBack()),true);
+ })}/>
+ <ListRow card title="Budget notifications" onPress={()=>navigation.navigate('AlertOptions',{page:'budget'})}/>
+ </FormScreen>
 }
 export function SettingsScreen({ navigation }: any) {
-  const { db, settings, setSetting, refresh, budgets, transactions, repo } =
+  const { db, settings, setSetting, refresh, transactions, repo } =
     useAppData();
-  const { mainCurrency, currencies } = useCurrencyInfo();
+  const { currencies } = useCurrencyInfo();
   const multiCurrency = currencies.length > 1;
   const alert = useThemedAlert();
-  const fmt = useMoneyFormat();
+
   const [name, setName] = useState(settings?.user_name ?? '');
   const [currency, setCurrency] = useState(settings?.currency ?? 'PKR');
   const [weekStart, setWeekStart] = useState(settings?.week_start ?? 'MONDAY');
-  const [threshold, setThreshold] = useState(
-    settings?.budget_alert_threshold ?? '80',
-  );
-  const [autoCopyBudget, setAutoCopyBudget] = useState(settings?.budget_auto_copy_enabled ?? 'false');
-  const [budgetAmount, setBudgetAmount] = useState(() => {
-    // Settings edits the main currency's plan; other currencies have theirs on the Spending Plan screen.
-    const budget = budgets.find((item) => !item.category_id && (item.currency ?? mainCurrency) === mainCurrency);
-    return budget ? String(budget.amount_minor / 100) : '';
-  });
-  const [savedBudget, setSavedBudget] = useState(budgetAmount);
-  const [savedSettings, setSavedSettings] = useState([name.trim(), currency, weekStart, threshold.trim(), autoCopyBudget].join('|'));
+  const [savedSettings, setSavedSettings] = useState([name.trim(), currency, weekStart].join('|'));
   const form = useSubmitGuard(refresh);
   const { confirm } = useAppDialog();
-  useDirtyForm([name.trim(), currency, weekStart, threshold.trim(), autoCopyBudget].join('|') !== savedSettings || budgetAmount.trim() !== savedBudget, form.isSaving);
-  const currentMonth = monthKey(todayLocal());
-  const currentBudget = budgets.find((budget) => !budget.category_id && (budget.currency ?? mainCurrency) === mainCurrency);
-
+  useDirtyForm([name.trim(), currency, weekStart].join('|') !== savedSettings, form.isSaving);
   const syncSavedDefaults = useEffectEvent(() => {
-    if ([name.trim(), currency, weekStart, threshold.trim(), autoCopyBudget].join('|') === savedSettings) {
-      const next = [settings?.user_name ?? '', settings?.currency ?? 'PKR', settings?.week_start ?? 'MONDAY', settings?.budget_alert_threshold ?? '80', settings?.budget_auto_copy_enabled ?? 'false'];
-      setName(next[0]); setCurrency(next[1]); setWeekStart(next[2]); setThreshold(next[3]); setAutoCopyBudget(next[4]);
+    if ([name.trim(), currency, weekStart].join('|') === savedSettings) {
+      const next = [settings?.user_name ?? '', settings?.currency ?? 'PKR', settings?.week_start ?? 'MONDAY'];
+      setName(next[0]); setCurrency(next[1]); setWeekStart(next[2]);
       setSavedSettings(next.join('|'));
     }
-    if (budgetAmount.trim() === savedBudget) {
-      const next = currentBudget ? String(currentBudget.amount_minor / 100) : '';
-      setBudgetAmount(next); setSavedBudget(next);
-    }
   });
-  useEffect(() => { syncSavedDefaults(); }, [settings, currentBudget]);
+  useEffect(() => { syncSavedDefaults(); }, [settings]);
 
   const persistSettings = () => form.submit(async () => {
     if (!db) return;
     const cleanName = name.trim();
-    const cleanThreshold = Number(threshold);
-    if (!cleanName) return alert('Name required', 'Enter a profile name.');
-    if (
-      !Number.isInteger(cleanThreshold) ||
-      cleanThreshold < 1 ||
-      cleanThreshold > 100
-    )
-      return alert(
-        'Invalid threshold',
-        'Budget warning threshold must be a number from 1 to 100.',
-      );
+    if(!cleanName) return alert('Name required','Enter a profile name.');
     const currencyChanged = currency !== settings?.currency;
     if (currencyChanged && transactions.length > 0 && !await confirm(multiCurrency ? {
       title: 'Change main currency?',
@@ -2809,8 +2885,6 @@ export function SettingsScreen({ navigation }: any) {
     await setSetting(db, 'user_name', cleanName);
     await setSetting(db, 'currency', currency);
     await setSetting(db, 'week_start', weekStart);
-    await setSetting(db, 'budget_alert_threshold', String(cleanThreshold));
-    await setSetting(db, 'budget_auto_copy_enabled', autoCopyBudget);
     // An unused starting Cash account follows the main currency; once it has records it keeps its own.
     if (currencyChanged && !relabelled && !await accountHasRecords(db, 'account_cash_default'))
       await db.runAsync(
@@ -2818,19 +2892,7 @@ export function SettingsScreen({ navigation }: any) {
         currency,
         new Date().toISOString(),
       );
-    await form.saved('Settings saved', () => setSavedSettings([name.trim(), currency, weekStart, threshold.trim(), autoCopyBudget].join('|')));
-  });
-
-  const updateBudget = () => form.submit(async () => {
-    if (!db) return;
-    const minor = moneyToMinorUnits(budgetAmount);
-    if (!minor || minor <= 0)
-      return alert(
-        'Invalid budget',
-        'Enter a monthly budget amount greater than zero.',
-      );
-    await repo.saveBudget(db, { month_key: currentMonth, amount_minor: minor, currency: mainCurrency });
-    await form.saved('Spending Plan updated', () => setSavedBudget(budgetAmount.trim()));
+    await form.saved('Settings saved', () => setSavedSettings([name.trim(), currency, weekStart].join('|')));
   });
 
   return (
@@ -2850,64 +2912,28 @@ export function SettingsScreen({ navigation }: any) {
         rows={weekStartRows}
         onSelect={setWeekStart}
       />
-      <TextField
-        label="Budget warning threshold"
-        value={threshold}
-        onChangeText={setThreshold}
-        keyboardType="number-pad"
-      />
-      <SettingSelectRow
-        title="Automatically use last month's Spending Plan"
-        value={autoCopyBudget}
-        rows={[["false", "Off"], ["true", "On"]]}
-        onSelect={setAutoCopyBudget}
-        info="When on, the app copies available plan amounts once on the first load of an empty new month. Existing and removed budgets are never overwritten."
-      />
-      <PrimaryButton title="Save Settings" onPress={persistSettings} saving={form.saving} disabled={!name.trim() || !Number.isInteger(Number(threshold)) || Number(threshold) < 1 || Number(threshold) > 100 || [name.trim(), currency, weekStart, threshold.trim(), autoCopyBudget].join('|') === savedSettings} />
-      <SectionHeader title="Spending Plan" />
-      <Card>
-        <Text style={styles.sectionSmall}>
-          {displayMonthYear(todayLocal())} Spending Plan
-        </Text>
-        <Text style={styles.muted}>
-          Current: {fmt(currentBudget?.amount_minor ?? 0)}
-        </Text>
-        <TextField
-          label="Current Month Budget"
-          value={budgetAmount}
-          onChangeText={setBudgetAmount}
-          keyboardType="decimal-pad"
-        />
-        <PrimaryButton
-          title={currentBudget ? 'Update Monthly Budget' : 'Set Monthly Budget'}
-          onPress={updateBudget}
-          saving={form.saving}
-          disabled={!validMoneyInput(budgetAmount)}
-        />
-      </Card>
-      <ListRow
-        card
-        icon="pie-chart-outline"
-        title="Manage Spending Plan"
-        subtitle="Open category budget details"
-        onPress={() => navigation.navigate('Budget')}
-      />
+      <PrimaryButton title="Save general settings" onPress={persistSettings} saving={form.saving} disabled={!name.trim() || [name.trim(), currency, weekStart].join('|') === savedSettings} />
       <SectionHeader title="Preferences" />
-      <ReminderPreferences />
-      <ListRow card icon="color-palette-outline" title="Theme" subtitle="Sage" />
-      <SectionHeader title="Data" />
+      <DeviceSettings dirty={[name.trim(), currency, weekStart].join('|') !== savedSettings}>
+        <SectionHeader title="Management" />
+      <ListRow card icon="wallet-outline" title="Accounts" subtitle="Manage accounts and Home balance" onPress={() => navigation.navigate('Accounts')} />
+      <ListRow card icon="notifications-outline" title="Notifications" subtitle="Notification centre and reminders" onPress={()=>navigation.navigate('Notifications')}/>
+      </DeviceSettings>
       <BackupActions />
+      <ListRow card icon="information-circle-outline" title="About" onPress={() => navigation.navigate('About')} />
     </FormScreen>
   );
 }
 export function AboutScreen() {
   return (
-    <Screen>
+    <Screen scroll>
       <BackHeader title="About" />
       <Card>
         <Text style={styles.body}>Walleaf</Text>
         <Text style={styles.muted}>Version {appConfig.expo.version}</Text>
         <Text style={styles.muted}>Android build {appConfig.expo.android.versionCode}</Text>
+        <Text style={styles.sectionSmall}>What’s new</Text>
+        <Text style={styles.muted}>Start your day with an opening balance, explore spending by date and split a bill by choosing everyone who paid.</Text>
         <Text style={styles.muted}>
           Local-first personal finance app. Your data stays on this device unless you export a backup.
         </Text>
@@ -2916,7 +2942,7 @@ export function AboutScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   appRoot: { flex: 1 },
   resumeNotice: { position: 'absolute', left: spacing.md, right: spacing.md, bottom: 76, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.negative, backgroundColor: colors.surface },
   resumeNoticeText: { color: colors.negative, fontWeight: '700', marginBottom: spacing.sm },
@@ -2930,7 +2956,7 @@ const styles = StyleSheet.create({
   setupSection: { marginTop: spacing.md },
   setupTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
   setupHelper: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: spacing.xs, marginBottom: spacing.sm },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between' },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap' },
   rowBetweenFull: {
     width: '100%',
     marginTop: spacing.lg,
@@ -2972,28 +2998,30 @@ const styles = StyleSheet.create({
   },
   homeActions: {
     flexDirection: 'row',
-    gap: spacing.md,
-    marginTop: spacing.lg,
+    gap: spacing.xs,
+    marginTop: spacing.sm,
     marginBottom: spacing.sm,
   },
   homeActionOuter: { flex: 1, borderRadius: radius.md, backgroundColor: colors.background },
   homeActionAdd: {
-    minHeight: 52,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.sm,
+    gap: spacing.xs,
+    paddingHorizontal: spacing.xs,
     borderRadius: radius.md,
     backgroundColor: colors.primary,
     overflow: 'hidden',
   },
   homeActionAddText: { color: colors.surface, fontSize: 16, fontWeight: '700' },
   homeActionSplit: {
-    minHeight: 52,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.sm,
+    gap: spacing.xs,
+    paddingHorizontal: spacing.xs,
     borderRadius: radius.md,
     backgroundColor: tones.primaryContainer,
     overflow: 'hidden',
@@ -3112,4 +3140,4 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   formContent: { paddingBottom: spacing.xl },
-});
+}));

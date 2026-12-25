@@ -4,7 +4,7 @@ import * as SQLite from 'expo-sqlite';
 import { openAppDatabase, type AppDb } from '../database/database';
 import * as repo from '../database/repositories/repositories';
 import { accountActivityEffect, accountTotalsByCurrency, adjustAccountBalance, archiveAccount, listArchivedAccounts, readAccountSnapshot, renameAccount, restoreAccount } from '../services/accounts/AccountService';
-import { listActivity, ordinaryReadOnlyReason } from '../services/activity/ActivityService';
+import { activityTotals, listActivity, ordinaryReadOnlyReason } from '../services/activity/ActivityService';
 import { getMonthlyExpenseTotal } from '../services/budget/BudgetService';
 import { calculateAccountBalance } from '../services/finance/FinanceService';
 import { recordPeopleAction } from '../services/people/PersonService';
@@ -295,4 +295,49 @@ test('adjustment rows remain signed safe integers', async () => {
   const transaction = (await repo.listTransactions(db))[0] as Transaction;
   expect(Number.isSafeInteger(transaction.amount_minor)).toBe(true);
   await expect(adjustAccountBalance(db, cash.id, Number.MAX_SAFE_INTEGER + 1)).rejects.toThrow('valid actual balance');
+});
+
+test('account closure rechecks the amount, rolls back failed writes and keeps financial parents', async()=>{
+ const bank=await createBank('Bank',350000);
+ await repo.setSetting(db,'default_account_id',bank.id);
+ const close=(expectedBalance=350000)=>archiveAccount(db,bank.id,bank.updated_at,{expectedBalance});
+ await expect(close(0)).rejects.toThrow(/changed/i);
+ failOn='UPDATE accounts SET is_archived';
+ await expect(close()).rejects.toThrow('Injected write failure');
+ expect(await repo.listTransactions(db)).toHaveLength(0);
+ expect((await repo.getSettings(db)).default_account_id).toBe(bank.id);
+ failOn=null;
+ await close();
+ expect((await repo.getSettings(db)).default_account_id).toBe('ASK');
+ expect(await listArchivedAccounts(db)).toEqual([expect.objectContaining({id:bank.id})]);
+ expect(await repo.listTransactions(db)).toEqual([expect.objectContaining({type:'ADJUSTMENT',amount_minor:-350000})]);
+});
+test('unused accounts can be deleted and original cash stays protected',async()=>{
+ const bank=await createBank('Empty',0);
+ await expect(archiveAccount(db,cash.id,cash.updated_at,{expectedBalance:0})).rejects.toThrow(/protected/);
+ await renameAccount(db,bank.id,bank.updated_at,'Pocket','PKR','OTHER');
+ const edited=(await repo.listAccounts(db)).find(a=>a.id===bank.id)!;
+ expect(edited.type).toEqual('OTHER');
+ await archiveAccount(db,edited.id,edited.updated_at,{expectedBalance:0});
+ expect(await db.getFirstAsync('SELECT * FROM accounts WHERE id=?',bank.id)).toBeNull();
+});
+test('daily report uses personal share, excludes transfers and respects filters beyond a page',async()=>{
+ const day=todayLocal();
+ const bank=await createBank('Bank',30000);
+ const personId=await repo.savePerson(db,'Test');
+ await repo.saveTransaction(db,{type:'TRANSFER',amount_minor:1000,account_id:bank.id,destination_account_id:cash.id,title:'Move',occurred_on:day,source:'MANUAL'});
+ await repo.saveTransaction(db,{type:'INCOME',account_id:bank.id,amount_minor:7500,category_id:'cat_income_salary',title:'Pay',occurred_on:day,source:'MANUAL'});
+ await repo.saveSplit(db,{title:'Lunch',total_amount_minor:3000,category_id:'cat_expense_food',account_id:bank.id,occurred_on:day,shares:[{name:'You',isSelf:true,shareMinor:1200},{name:'Test',personId,isSelf:false,shareMinor:1800}]});
+ expect(await activityTotals(db,{range:'CUSTOM',from:day,to:day,limit:1})).toEqual([{day,currency:'PKR',count:3,spent:1200,earned:7500}]);
+ expect(await activityTotals(db,{query:'Lunch'})).toEqual([{day,currency:'PKR',count:1,spent:1200,earned:0}]);
+});
+
+test('a Home subset includes incoming transfers once and excludes other accounts from report totals', async()=>{
+  const day=todayLocal();
+  const bank=await createBank('Test Bank',30000);
+  const other=await createBank('Other',0);
+  await repo.saveTransaction(db,{type:'TRANSFER',amount_minor:1000,account_id:bank.id,destination_account_id:cash.id,title:'Transfer',occurred_on:day,source:'MANUAL'});
+  await repo.saveTransaction(db,{type:'INCOME',account_id:bank.id,amount_minor:7500,category_id:'cat_income_salary',title:'Pay',occurred_on:day,source:'MANUAL'});
+  expect(await activityTotals(db,{accountIds:[other.id,cash.id]})).toEqual([{day,currency:'PKR',count:1,spent:0,earned:0}]);
+  expect(await activityTotals(db,{accountIds:[bank.id,cash.id]})).toEqual([{day,currency:'PKR',count:2,spent:0,earned:7500}]);
 });

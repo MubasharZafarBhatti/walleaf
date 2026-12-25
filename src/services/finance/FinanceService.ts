@@ -18,7 +18,6 @@ export function calculateAccountBalance(
   peopleEntries: PersonEntry[],
 ): number {
   const txTotal = transactions
-    .filter((tx) => !tx.deleted_at)
     .reduce((sum, tx) => sum + transactionAccountEffect(tx, account.id, peopleEntries), 0);
   const peopleTotal = peopleEntries
     .reduce((sum, entry) => sum + personEntryAccountEffect(entry, account.id), 0);
@@ -63,7 +62,7 @@ export function personEntryAccountEffect(entry: PersonEntry, accountId: string):
     entry.account_id !== accountId ||
     (entry.split_group_id && entry.type === 'BORROWED_FROM')
   ) return 0;
-  return -personEntryDelta(entry.type, entry.amount_minor);
+  return -personEntryDelta(entry.type, entry.settlement_cash_minor ?? entry.amount_minor);
 }
 
 export function calculateTotalAccountCashChange(

@@ -1,11 +1,11 @@
+import { themedStyles, tones , colors, spacing } from '../theme';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, G } from 'react-native-svg';
-import { colors, spacing } from '../theme';
 
 /** Sage shades (plus the gold accent) so charts stay close to the app's monochrome look. */
 export const chartPalette = ['#446A5A', '#7A9C8B', '#B1C8BA', '#D3A95B', '#9A7647'];
 export const chartOtherColor = '#CBD3CA';
-const trackColor = '#E4E8DF';
+
 
 export type DonutSegment = { key: string; value: number; color: string };
 
@@ -31,7 +31,7 @@ export function DonutChart({ segments, size = 176, thickness = 24, centerTitle, 
     <View accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel} style={{ width: size, height: size, alignSelf: 'center' }}>
       <Svg width={size} height={size}>
         <G rotation={-90} origin={`${size / 2}, ${size / 2}`}>
-          <Circle cx={size / 2} cy={size / 2} r={radius} stroke={trackColor} strokeWidth={thickness} fill="none" />
+          <Circle cx={size / 2} cy={size / 2} r={radius} stroke={tones.pressed} strokeWidth={thickness} fill="none" />
           {total > 0 ? visible.map((segment) => {
             const length = (segment.value / total) * circumference;
             const arc = (
@@ -82,7 +82,7 @@ export function BarChart({ points, highlightKey, height = 150, accessibilityLabe
           return (
             <View key={point.key} style={styles.barColumn}>
               <Text numberOfLines={1} style={styles.barValue}>{point.value > 0 ? point.valueLabel : ''}</Text>
-              <View style={[styles.bar, { height: barHeight, backgroundColor: point.key === highlightKey ? colors.primary : '#9DB8A8' }]} />
+              <View style={[styles.bar, { height: barHeight, backgroundColor: point.key === highlightKey ? colors.primary : colors.secondary }]} />
             </View>
           );
         })}
@@ -103,7 +103,7 @@ export function compactAmount(minor: number): string {
   return String(Math.round(value));
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36 },
   centerTitle: { color: colors.muted, fontSize: 13 },
   centerValue: { color: colors.text, fontSize: 18, fontWeight: '700' },
@@ -115,4 +115,4 @@ const styles = StyleSheet.create({
   labels: { flexDirection: 'row', columnGap: spacing.sm, marginTop: spacing.xs },
   barLabel: { flex: 1, textAlign: 'center', color: colors.muted, fontSize: 12 },
   barLabelActive: { color: colors.primary, fontWeight: '700' },
-});
+}));

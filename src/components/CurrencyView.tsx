@@ -1,8 +1,8 @@
+import { themedStyles , colors, radius, spacing, tones, typography } from '../theme';
 import { createContext, useContext, type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useCurrencyInfo } from '../hooks/useCurrencyInfo';
 import type { Account } from '../types/models';
-import { colors, radius, spacing, tones, typography } from '../theme';
 import { formatMoney, currencySymbol } from '../utils/money';
 import { PressableScale } from './PressableScale';
 
@@ -75,7 +75,7 @@ export function CurrencySwitch({ options, value, onChange }: { options?: string[
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
   chip: {
     minHeight: 40,
@@ -89,4 +89,4 @@ const styles = StyleSheet.create({
   selected: { backgroundColor: tones.primaryContainer, borderColor: tones.primaryContainer },
   label: { color: colors.muted, fontSize: typography.secondary, fontWeight: '600' },
   selectedLabel: { color: tones.onPrimaryContainer },
-});
+}));

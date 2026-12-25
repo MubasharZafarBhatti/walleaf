@@ -69,6 +69,7 @@ export type Person = BaseRecord & {
   balances?: { currency: string; amountMinor: number }[];
 };
 export type PersonEntry = BaseRecord & {
+  settlement_cash_minor?: number | null; // Actual cash when different from the amount cleared.
   cash_effect_minor?: number | null; // Shared obligation cash-neutrality is explicit.
   person_id: string;
   type: PersonEntryType;

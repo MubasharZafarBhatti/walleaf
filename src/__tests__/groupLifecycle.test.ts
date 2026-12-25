@@ -7,6 +7,7 @@ import * as repo from '../database/repositories/repositories';
 import { archiveGroup, buildGroupNetSettlement, groupPositionLabel, readGroupSnapshot, reconcileAllocation, restoreGroup, saveGroupDetails, setAllocationUnrelated, settleGroup, type GroupSettlementInput } from '../services/groups/GroupService';
 import { saveSharedExpensePosting, deleteSharedExpense, updateSharedExpense } from '../services/sharedExpense/SharedExpenseService';
 import { calculateAccountBalance } from '../services/finance/FinanceService';
+import { reverseSettlement } from '../services/people/ReverseSettlement';
 import { calculatePersonBalance } from '../services/people/PeopleBalanceService';
 import { listActivity } from '../services/activity/ActivityService';
 import { accountActivityEffect } from '../services/accounts/AccountService';
@@ -66,6 +67,30 @@ async function settlement(targetEntryId: string, amountMinor = 1000, overrides: 
 async function allocate(sourceEntryId: string, targetEntryId: string, amountMinor = 1000, id = `allocation_${++counter}`) {
   return reconcileAllocation(db, { id, sourceEntryId, targetEntryId, amountMinor });
 }
+
+test('undo of rounded group settlement releases its offsets, guards and payment together, including rollback', async () => {
+  await bill(true, 1000);
+  await bill(false, 250);
+  const before = await money();
+  const snapshot = await readGroupSnapshot(db,groupId);
+  const plan = buildGroupNetSettlement(snapshot.targets,personId,750);
+  const source = await settleGroup(db, { requestId:'undo-group', groupId, personId, accountId:cashId, occurredOn:todayLocal(),
+    targets:plan.targets, offsets:plan.offsets, nettingConfirmed:true, expectedRevision:snapshot.revision,
+    expectedBalanceMinor:before.global, settlementCashMinor:700 });
+  const paid = await money();
+  const row = paid.entries.find(e => e.id === source)!;
+  expect(paid.global).toBe(0);
+  sqlite.exec("CREATE TRIGGER fail_undo BEFORE UPDATE OF deleted_at ON person_entries BEGIN SELECT RAISE(ABORT,'test rollback'); END;");
+  await expect(reverseSettlement(db,row)).rejects.toThrow('test rollback');
+  expect(await money()).toEqual(paid);
+  expect((await readGroupSnapshot(db,groupId)).balanceMinor).toBe(0);
+  sqlite.exec('DROP TRIGGER fail_undo');
+  await reverseSettlement(db,row);
+  expect(await money()).toEqual(before);
+  expect((await readGroupSnapshot(db,groupId)).balanceMinor).toBe(750);
+  await expect(reverseSettlement(db,row)).rejects.toThrow('changed');
+  expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name IN ('settlement_no_delete','allocation_no_delete')").all()).toHaveLength(2);
+});
 
 test('optional self membership preserves retained member IDs and all earlier bill participants', async () => {
   const expense = await bill();
@@ -259,7 +284,7 @@ test('migration 6 retains historical values and migrations 1-5, never guesses al
   expect(snapshot.ambiguous).toBe(true);
   await openAppDatabase();
   expect(await readGroupSnapshot(db, groupId)).toEqual(snapshot);
-  expect(await db.getAllAsync('SELECT * FROM schema_migrations;')).toHaveLength(14);
+  expect(await db.getAllAsync('SELECT * FROM schema_migrations;')).toHaveLength(15);
 });
 
 test.each([

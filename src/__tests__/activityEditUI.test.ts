@@ -8,6 +8,7 @@ import { openAppDatabase, type AppDb } from '../database/database';
 import * as repo from '../database/repositories/repositories';
 import { TransactionFormScreen } from '../navigation/AppNavigator';
 import { SplitScreen } from '../navigation/SplitScreen';
+import { PeopleMultiPicker } from '../components/PeopleMultiPicker';
 import { PrimaryButton, TextField } from '../components/common';
 import { Picker } from '../components/forms';
 import * as sharedService from '../services/sharedExpense/SharedExpenseService';
@@ -91,6 +92,7 @@ afterEach(async () => {
 const field = (label: string) => renderer!.root.findAllByType(TextField).find((node) => node.props.label === label)!;
 async function enter(label: string, value: string) { await act(async () => field(label).props.onChangeText(value)); }
 async function select(label: string, value: string) {
+  if(label==='Paid by')return act(async()=>renderer!.root.findAllByType(PeopleMultiPicker).find(p=>p.props.kind==='payers')!.props.onChange([value==='SELF'?value:'PERSON:'+value]));
   await act(async () => renderer!.root.findAllByType(Picker).find((node) => node.props.label === (label === 'Paid by' ? 'Payer' : label))!.props.setValue(label === 'Paid by' && value !== 'SELF' ? `PERSON:${value}` : value));
 }
 async function chooseMethod(value: string) {

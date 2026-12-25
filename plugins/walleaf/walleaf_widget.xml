@@ -1,0 +1,4 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#274C3E" android:gravity="center" android:orientation="horizontal">
+    <TextView android:id="@+id/launch_wallet" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="Walleaf" android:textSize="16sp" android:textColor="#FFFFFF" />
+    <TextView android:id="@+id/add_expense" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="+ Expense" android:textSize="15sp" android:textColor="#DBF5CB" />
+</LinearLayout>

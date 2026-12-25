@@ -1,6 +1,6 @@
 import type { AppDb } from '../../database/database';
 import type { Group, GroupMember, PersonEntry, SplitGroup, SplitParticipant } from '../../types/models';
-import { calculatePersonBalance, resolvePeopleAction } from '../people/PeopleBalanceService';
+import { calculatePersonBalance, resolvePeopleAction, settlementSummary } from '../people/PeopleBalanceService';
 import { recordPeopleActionInTransaction } from '../people/PersonService';
 import { calculateAccountBalance } from '../finance/FinanceService';
 import { isActivityDate, readSharedEvent } from '../activity/ActivityService';
@@ -95,7 +95,7 @@ export function groupPersonLedger(snapshot: GroupSnapshot, personId: string) {
   const payments = snapshot.history.filter((entry) => entry.person_id === personId).map((entry) => {
     const sent = ['GIVEN', 'PAID_BACK'].includes(entry.type);
     return { id: entry.id, title: sent ? 'Payment sent' : 'Payment received', occurredOn: entry.occurred_on, createdAt: entry.created_at,
-      description: sent ? `You paid ${name}` : `${name} paid you`, direction: 'Recorded group payment', deltaMinor: sent ? entry.allocated_minor : -entry.allocated_minor, remainingMinor: null, offsetMinor: 0, note: entry.note ?? null };
+      description: sent ? `You paid ${name}` : `${name} paid you`, direction: entry.settlement_cash_minor != null ? settlementSummary(!sent, entry.amount_minor, entry.settlement_cash_minor, snapshot.currency) : 'Recorded group payment', deltaMinor: sent ? entry.allocated_minor : -entry.allocated_minor, remainingMinor: null, offsetMinor: 0, note: entry.note ?? null };
   });
   const offsets = snapshot.offsets.filter((offset) => offset.person_id === personId).map((offset) => ({
     id: offset.id, title: 'Confirmed offset', occurredOn: offset.occurred_on, createdAt: offset.created_at,
@@ -137,6 +137,7 @@ async function requireActiveTargetGroup(db: AppDb, targetId: string): Promise<vo
 }
 
 export type GroupSettlementInput = {
+  settlementCashMinor?: number;
   requestId: string; groupId: string; personId: string; accountId: string; occurredOn: string;
   targets: { targetEntryId: string; amountMinor: number }[];
   expectedRevision: string; expectedBalanceMinor: number; crossingConfirmed?: boolean;
@@ -198,6 +199,8 @@ export async function settleGroup(db: AppDb, input: GroupSettlementInput): Promi
     if (snapshot.revision !== input.expectedRevision) throw new Error('Group balance changed. Reopen the settlement.');
     const position = snapshot.positions.find((p) => p.personId === input.personId);
     if (!position || position.ambiguous) throw new Error('Reconciliation needed. Review earlier money before recording another payment.');
+    if (input.settlementCashMinor !== undefined && (!amountMinor || amountMinor !== Math.abs(position.balanceMinor)))
+      throw new Error('Adjustments require the full net balance.');
     const available = new Map(snapshot.targets.filter((target) => target.person_id === input.personId).map((target) => [target.id, target.remaining_minor]));
     for (const offset of offsets) {
       const source = snapshot.targets.find((target) => target.id === offset.sourceEntryId && target.person_id === input.personId);
@@ -222,7 +225,7 @@ export async function settleGroup(db: AppDb, input: GroupSettlementInput): Promi
     if (resolved.requiresCrossingConfirmation && !input.crossingConfirmed) throw new Error('Confirm the change in who owes whom.');
     for (const [index, offset] of offsets.entries()) await txn.runAsync('INSERT INTO entry_allocations (id, source_entry_id, target_entry_id, amount_minor, created_at) VALUES (?, ?, ?, ?, ?);', `${input.requestId}_offset_${index}`, offset.sourceEntryId, offset.targetEntryId, offset.amountMinor, nowIso());
     if (amountMinor > 0) {
-      const source = await recordPeopleActionInTransaction(txn, { personId: input.personId, accountId: input.accountId, action, amountMinor, occurredOn: input.occurredOn, expectedBalanceMinor: balance, title: `${selected[0].direction > 0 ? 'Received for' : 'Paid for'} ${snapshot.group.name}`, note: input.note });
+      const source = await recordPeopleActionInTransaction(txn, { personId: input.personId, accountId: input.accountId, action, amountMinor, settlement: true, settlementCashMinor: input.settlementCashMinor, occurredOn: input.occurredOn, expectedBalanceMinor: balance, title: `${selected[0].direction > 0 ? 'Received for' : 'Paid for'} ${snapshot.group.name}`, note: input.note });
       sourceId = source.id;
     } else {
       // Metadata-only request links to a fully consumed offset source, never a

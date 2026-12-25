@@ -4,7 +4,7 @@ import { AccountAdjustScreen, AccountDetailScreen, AccountEditScreen, ArchivedAc
 import { ListRow, PrimaryButton, SecondaryButton, TextField } from '../components/common';
 import { adjustAccountBalance, archiveAccount, listArchivedAccounts, readAccountSnapshot, renameAccount, restoreAccount } from '../services/accounts/AccountService';
 
-const mockNavigation = { addListener: jest.fn(() => () => {}), isFocused: () => true, goBack: jest.fn(), navigate: jest.fn() };
+const mockNavigation = { addListener: jest.fn(() => () => {}), isFocused: () => true, goBack: jest.fn(), popTo:jest.fn(), navigate: jest.fn() };
 const mockDialog = { confirm: jest.fn(), showDialog: jest.fn(), showSuccess: jest.fn() };
 const account = { id: 'bank', name: 'Meezan Bank', type: 'BANK', currency: 'PKR', opening_balance_minor: 500, is_archived: 0, created_at: '2026-09-01', updated_at: '2026-09-12T00:00:00.000Z', deleted_at: null, sync_status: 'LOCAL' } as const;
 const activity = { id: 'transaction:tx', kind: 'transaction', source_id: 'tx', source: 'MANUAL', type: 'EXPENSE', title: 'Lunch', note: null, amount_minor: 1000, occurred_on: '2026-09-12', created_at: '2026-09-12', account_id: 'bank', destination_account_id: null, category_id: 'food', person_id: null, group_id: null, account_name: 'Meezan Bank', destination_name: '', category_name: 'Food', person_name: '', group_name: '', label: 'Expense' } as const;
@@ -55,15 +55,15 @@ test('Account Detail shows friendly account information, balances, activity and 
   expect(output).toContain('Current balance');
   expect(output).toContain('Opening balance');
   expect(renderer!.root.findAllByType(ListRow).find((node) => node.props.title === 'Lunch')).toBeTruthy();
-  expect(renderer!.root.findByType(PrimaryButton).props.title).toBe('Edit Account');
-  expect(['Adjust Balance', 'Move Money', 'Archive Account'].every((title) => secondary(title))).toBe(true);
+  expect(renderer!.root.findByType(PrimaryButton).props.title).toBe('Move Money');
+  expect(secondary('Edit Account')).toBeTruthy();expect(secondary('Remove from Accounts')).toBeUndefined();expect(secondary('Adjust Balance')).toBeUndefined();
 });
 
 test('Account Detail routes to existing Activity and Move Money with account context', async () => {
   await render(AccountDetailScreen);
   await act(async () => renderer!.root.findAllByType(ListRow).find((node) => node.props.title === 'Lunch')!.props.onPress());
   expect(mockNavigation.navigate).toHaveBeenCalledWith('ActivityDetail', { kind: 'transaction', sourceId: 'tx' });
-  await act(async () => secondary('Move Money').props.onPress());
+  await act(async () => renderer!.root.findByType(PrimaryButton).props.onPress());
   expect(mockNavigation.navigate).toHaveBeenCalledWith('TransactionForm', { type: 'TRANSFER', accountId: 'bank' });
 });
 
@@ -76,18 +76,18 @@ test('Account Detail adjustment uses account/reason/date subtitle without repeat
 });
 
 test('nonzero archive shows the balance warning and never calls archive service', async () => {
-  await render(AccountDetailScreen);
-  await act(async () => secondary('Archive Account').props.onPress());
+  await render(AccountEditScreen);
+  await act(async () => secondary('Remove from Accounts').props.onPress());
   expect(mockDialog.showDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'Account still has money', message: expect.stringContaining('Rs. 10') }));
   expect(archiveAccount).not.toHaveBeenCalled();
 });
 
 test('zero account archive confirms once, preserves the screen and refreshes', async () => {
   jest.mocked(readAccountSnapshot).mockResolvedValue({ account: { ...account }, currentBalanceMinor: 0, activity: [] } as any);
-  await render(AccountDetailScreen);
-  await act(async () => secondary('Archive Account').props.onPress());
-  expect(mockDialog.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Archive account?', confirmText: 'Archive' }));
-  expect(archiveAccount).toHaveBeenCalledWith(mockData.db, 'bank', account.updated_at);
+  await render(AccountEditScreen);
+  await act(async () => secondary('Remove from Accounts').props.onPress());
+  expect(mockDialog.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Remove from Accounts?', confirmText: 'Remove' }));
+  expect(archiveAccount).toHaveBeenCalledWith(mockData.db, 'bank', account.updated_at,undefined);
   expect(mockData.refresh).toHaveBeenCalledTimes(1);
 });
 
@@ -107,7 +107,7 @@ test('restore refreshes same-ID Account Detail without adjustments and duplicate
   await act(async () => renderer!.root.findByType(PrimaryButton).props.onPress());
   expect(restoreAccount).toHaveBeenCalledWith(mockData.db, account.id, account.updated_at);
   expect(adjustAccountBalance).not.toHaveBeenCalled();
-  expect(renderer!.root.findByType(PrimaryButton).props.title).toBe('Edit Account');
+  expect(renderer!.root.findByType(PrimaryButton).props.title).toBe('Move Money');
   await act(async () => renderer!.unmount());
   jest.mocked(readAccountSnapshot).mockResolvedValue(archived);
   jest.mocked(restoreAccount).mockRejectedValue(new Error('ACCOUNT_NAME_EXISTS'));
@@ -131,12 +131,12 @@ test('archived account control appears only when records exist and opens origina
   expect(renderer!.root.findAllByType(ListRow).length).toBe(0);
 });
 
-test('Edit Account keeps type read-only and submits a trimmed rename', async () => {
+test('Edit Account offers account types and submits a trimmed rename', async () => {
   await render(AccountEditScreen);
-  expect(JSON.stringify(renderer!.toJSON())).toContain('existing history stays clear');
+  expect(JSON.stringify(renderer!.toJSON())).toContain('Account type');
   await act(async () => field('Account name').props.onChangeText('  HBL  '));
   await act(async () => renderer!.root.findByType(PrimaryButton).props.onPress());
-  expect(renameAccount).toHaveBeenCalledWith(mockData.db, 'bank', account.updated_at, '  HBL  ', account.currency);
+  expect(renameAccount).toHaveBeenCalledWith(mockData.db, 'bank', account.updated_at, '  HBL  ', account.currency,undefined);
   expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
 });
 
@@ -149,4 +149,16 @@ test('Adjust Balance previews a signed correction and confirms neutrality before
   expect(mockDialog.confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('not income, expense') }));
   expect(mockDialog.confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('negative balance') }));
   expect(adjustAccountBalance).toHaveBeenCalledWith(mockData.db, 'bank', -500, 'Bank reconciliation');
+});
+
+test('funded removal requires a second confirmation, and cancellation changes nothing',async()=>{
+  await render(AccountEditScreen);
+  await act(async()=>secondary('Remove from Accounts').props.onPress());
+  const action=mockDialog.showDialog.mock.calls[0][0].actions.find((a:{text:string})=>a.text==='Adjust to zero and remove');
+  expect(action.variant).toBe('destructive');
+  mockDialog.confirm.mockResolvedValueOnce(false);
+  await act(async()=>action.onPress());
+  expect(archiveAccount).not.toHaveBeenCalled();
+  await act(async()=>action.onPress());
+  expect(archiveAccount).toHaveBeenCalledWith(mockData.db,account.id,account.updated_at,{expectedBalance:1000,keepEntry:true});
 });

@@ -77,6 +77,7 @@ type Data = {
   /** Currencies the user works in, main first. More than one shows a currency switch. */
   currencies: string[];
   /** Every account's currency, archived ones included. */
+  accountNames: ReadonlyMap<string, string>;
   accountCurrency: ReadonlyMap<string, string>;
   /** The currency the summary screens (Home, Spending Plan, Insights) are showing. */
   viewCurrency: string;
@@ -116,6 +117,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [groupMembers, setGroupMembers] = useState<GroupMember[]>([]);
   const [plannedPayments, setPlannedPayments] = useState<PlannedPayment[]>([]);
   const [chosenViewCurrency, setViewCurrency] = useState<string | null>(null);
+  const [accountNames, setAccountNames] = useState<ReadonlyMap<string, string>>(new Map());
   const [accountCurrency, setAccountCurrency] = useState<ReadonlyMap<string, string>>(new Map());
   // What the screens last showed: skip a reload when nothing was written since.
   const loaded = useRef<{ db: AppDb; token: string; month: string } | null>(null);
@@ -180,6 +182,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     const main = settingsRows.currency || 'PKR';
     const currencyOf = new Map(accountCurrencyRows.map((row) => [row.id, row.currency]));
     setAccountCurrency(currencyOf);
+    setAccountNames(new Map(accountCurrencyRows.map((row) => [row.id, row.name])));
     const peopleWithBalances = peopleRows.map((person) => {
       const own = entriesByPerson.get(person.id) ?? [];
       return {
@@ -358,6 +361,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       currencies,
       viewCurrency,
       setViewCurrency,
+      accountNames,
       accountCurrency,
       db,
       ready,
@@ -419,6 +423,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       currencies,
       viewCurrency,
       accountCurrency,
+      accountNames,
     ],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;

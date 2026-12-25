@@ -1,4 +1,7 @@
 import type { NotificationPermissionsStatus } from 'expo-notifications/build/NotificationPermissions.types';
+import { nativeOptions, quietAdjusted, localTime, type AlertOptions } from '../../features/alertOptions';
+import { readSnapshot, planAlerts } from '../../features/alertPlan';
+import { prepareAlerts, recordSchedule, journal } from '../../features/alertJournal';
 import { Platform } from 'react-native';
 import type { AppDb } from '../../database/database';
 import * as repo from '../../database/repositories/repositories';
@@ -24,9 +27,11 @@ export const REMINDER_HORIZON_DAYS = 60;
 export const MAX_MANAGED_REMINDERS = 48;
 const MAX_NATIVE_PENDING = 60; // Reserve space below iOS's 64-request limit.
 
-export type ReminderKind = 'PLANNED_DUE' | 'SUBSCRIPTION_RENEWAL' | 'CANCELLATION';
+export type ReminderKind = 'NOTICE' | 'PLANNED_DUE' | 'SUBSCRIPTION_RENEWAL' | 'CANCELLATION';
 
 export type ManagedReminder = {
+  panel?: string;
+  members?: ManagedReminder[];
   key: string;
   kind: ReminderKind;
   sourceId: string;
@@ -166,12 +171,13 @@ export const expoNotificationBoundary: NotificationBoundary = {
         body: reminder.body,
         sound: true,
         vibrate: REMINDER_VIBRATION,
-        ...(buttons ? { categoryIdentifier: REMINDER_CATEGORY_IDS[category] } : {}),
+        ...(buttons && !reminder.panel ? { categoryIdentifier: REMINDER_CATEGORY_IDS[category] } : {}),
         ...(Platform.OS === 'android' ? { color: REMINDER_ACCENT_COLOR } : {}),
         data: {
           category,
           managedBy: MANAGER,
           reminderKey: reminder.key,
+          ...(reminder.panel ? { panel:reminder.panel } : {}),
           scheduleSignature: signature,
           reminderKind: reminder.kind,
           sourceId: reminder.sourceId,
@@ -218,9 +224,10 @@ export function configureNotificationPresentation(): void {
   }
 }
 
-function reminderDate(dateKey: string, daysBefore: number): Date | null {
+function reminderDate(dateKey: string, daysBefore: number, config?: AlertOptions): Date | null {
   if (!isValidDateKey(dateKey) || !Number.isSafeInteger(daysBefore) || daysBefore < 0)
     return null;
+  if (config) return quietAdjusted(localTime(addDays(dateKey,-daysBefore),config.time),config);
   const date = parseDateKey(addDays(dateKey, -daysBefore));
   date.setHours(9, 0, 0, 0);
   return Number.isNaN(date.getTime()) ? null : date;
@@ -242,12 +249,13 @@ export function buildDesiredReminders(
   subscriptions: Subscription[],
   now = new Date(),
   consumedOccurrences = new Set<string>(),
+  config?: AlertOptions,
 ): ManagedReminder[] {
   const desired: ManagedReminder[] = [];
   const horizon = parseDateKey(addDays(nowDateKey(now), REMINDER_HORIZON_DAYS));
   horizon.setHours(23, 59, 59, 999);
   const append = (kind: ReminderKind, id: string, name: string, income: boolean, date: string, offset: number) => {
-    const triggerAt = reminderDate(date, offset);
+    const triggerAt = reminderDate(date, offset,config);
     if (!triggerAt || triggerAt <= now || triggerAt > horizon || consumedOccurrences.has(`${kind === 'PLANNED_DUE' ? 'PLANNED' : 'SUBSCRIPTION'}:${id}:${date}`)) return;
     desired.push({ key: key(kind, id, date, offset), kind, sourceId: id, occurrenceDate: date, offset, triggerAt, category: income ? 'income' : 'expense', ...reminderCopy(name, kind === 'PLANNED_DUE' ? income ? 'income' : 'expense' : 'subscription', offset) });
   };
@@ -267,7 +275,7 @@ export function buildDesiredReminders(
     // payments. Very old unresolved schedules require review rather than loops.
     for (let index = 0; index < 3660 && isValidDateKey(date); index++) {
       if (source.end_date && date > source.end_date || limit != null && completed + index >= limit) break;
-      const trigger = reminderDate(date, offset);
+      const trigger = reminderDate(date, offset,config);
       if (!trigger || trigger > horizon) break;
       if (trigger > now) result.push(date);
       try { const next = advanceRecurrence(date, recurrence, interval, anchor); if (!next || next <= date) break; date = next; }
@@ -276,7 +284,7 @@ export function buildDesiredReminders(
     return result;
   };
   for (const planned of plannedPayments) {
-    if (planned.deleted_at || planned.status !== 'ACTIVE' || !planned.reminder_enabled) continue;
+    if (config?.planned === false || planned.deleted_at || planned.status !== 'ACTIVE' || !planned.reminder_enabled) continue;
     for (const date of dates(planned)) append('PLANNED_DUE', planned.id, planned.name, planned.type === 'INCOME', date, planned.reminder_days_before);
   }
   for (const subscription of subscriptions) {
@@ -284,10 +292,10 @@ export function buildDesiredReminders(
     const ended = subscription.status === 'ENDED' ||
       !!(subscription.end_date && subscription.next_renewal_date > subscription.end_date) ||
       (subscription.total_cycles != null && subscription.completed_cycles >= subscription.total_cycles);
-    if (active && !ended && subscription.reminder_enabled) for (const date of dates(subscription)) append('SUBSCRIPTION_RENEWAL', subscription.id, subscription.name, false, date, subscription.reminder_days_before);
+    if (config?.subscriptions !== false && active && !ended && subscription.reminder_enabled) for (const date of dates(subscription)) append('SUBSCRIPTION_RENEWAL', subscription.id, subscription.name, false, date, subscription.reminder_days_before);
     const cancellationDate = subscription.cancellation_reminder_date;
-    const cancellationAt = cancellationDate ? reminderDate(cancellationDate, 0) : null;
-    if (active && !ended && subscription.cancellation_reminder_enabled && cancellationDate && cancellationAt && cancellationAt > now && cancellationAt <= horizon) {
+    const cancellationAt = cancellationDate ? reminderDate(cancellationDate, 0,config) : null;
+    if (config?.cancellation !== false && active && !ended && subscription.cancellation_reminder_enabled && cancellationDate && cancellationAt && cancellationAt > now && cancellationAt <= horizon) {
       desired.push({
         key: key('CANCELLATION', subscription.id, cancellationDate, 0),
         kind: 'CANCELLATION',
@@ -341,6 +349,25 @@ async function performReconciliation(
   }
   // Still-valid "Snooze" reminders are kept as they are; a snooze for a paid,
   // skipped, paused or disabled occurrence is cancelled.
+  // Rewrite an existing snooze in place if it predates privacy or lock mode.
+  const rules = boundary===expoNotificationBoundary && enabled && result.permission==='granted' ? nativeOptions() : null;
+  if (rules) for (const item of scheduled) {
+    const data=managedData(item);
+    if (!data?.snoozed || !keepSnoozed(data) || typeof data.triggerTimestamp!=='number' || data.triggerTimestamp<=Date.now()) continue;
+    const date=quietAdjusted(new Date(data.triggerTimestamp),rules);
+    if (!(rules.privacy && !data.privateNotice) && !(rules.actions!=='quick' && data.category!=='review') && date.getTime()===data.triggerTimestamp) continue;
+    try {
+      await localNotificationApi.scheduleNotificationAsync({
+        identifier:item.identifier,
+        content:{title:'Walleaf',body:'Open to review your snoozed reminder.',sound:true,
+          categoryIdentifier:REMINDER_CATEGORY_IDS.review,
+          data:{...data,privateNotice:true, category:'review', triggerTimestamp:date.getTime()}},
+        trigger:{type:localNotificationApi.SchedulableTriggerInputTypes.DATE,date,channelId:CHANNEL_ID},
+      });
+    } catch {
+      result.failed.push('snooze-update');
+    }
+  }
   const keptSnoozes = new Set(scheduled.filter(item => { const data = managedData(item); return enabled && result.permission === 'granted' && data?.snoozed === true && keepSnoozed(data) && typeof data.triggerTimestamp === 'number' && data.triggerTimestamp > Date.now(); }).map(item => item.identifier));
   const capacity = Math.max(0, Math.min(MAX_MANAGED_REMINDERS - keptSnoozes.size, MAX_NATIVE_PENDING - scheduled.filter(item => !managedData(item)).length - keptSnoozes.size));
   const wanted = enabled && result.permission === 'granted'
@@ -417,14 +444,42 @@ export async function reconcileAppReminders(
       repo.listSubscriptions(db),
       consumedOccurrenceKeys(db),
     ]);
+    const config = boundary === expoNotificationBoundary ? nativeOptions() : null;
+    const enabled = settings.notifications_enabled === 'true';
+    let desired = buildDesiredReminders(planned, subscriptions, now, consumed, config ?? undefined);
+    let marks = config ? journal().marks : {};
+    if (config && enabled) {
+      try {
+        const data = await readSnapshot(db,settings.currency || 'PKR',planned,subscriptions,nowDateKey(now),config);
+        const extras = planAlerts(data,config,now,marks);
+        marks = extras.next;
+        desired.push(...extras.rows.sort((a,b)=>a.triggerAt.getTime()-b.triggerAt.getTime()));
+      } catch(error) { notificationFailure('data',error); }
+      desired = prepareAlerts(desired,config);
+    }
     const result = await reconcileReminders(
-      settings.notifications_enabled === 'true',
-      buildDesiredReminders(planned, subscriptions, now, consumed),
+      enabled, desired,
       boundary,
-      data => snoozeStillValid(data, planned, subscriptions, consumed),
+      data => (!config || (data.reminderKind === 'PLANNED_DUE' ? config.planned : data.reminderKind === 'CANCELLATION' ? config.cancellation : config.subscriptions)) &&
+        snoozeStillValid(data, planned, subscriptions, consumed),
     );
+    let pendingItems:ScheduledReminder[] | undefined;
+    if (config && !result.failed.length) {
+      try {
+        const scheduled=await boundary.getScheduled();
+        pendingItems=scheduled;
+        const pending=new Set(scheduled.filter(item=>!item.content.data?.snoozed).map(item=>String(item.content.data?.reminderKey)));
+        const snoozes=scheduled.flatMap(item=>{
+          const d=managedData(item);
+          if(!d?.snoozed || typeof d.triggerTimestamp!=='number') return [];
+          return [{key:item.identifier,at:d.triggerTimestamp,title:'Snoozed reminder',body:'Tap to review',
+            panel:d.reminderKind==='PLANNED_DUE'?'planned':'subscription',sourceId:String(d.sourceId),occurrence:String(d.occurrenceDate)}];
+        });
+        recordSchedule(enabled ? desired : [],pending,now.getTime(),config.history,marks,snoozes);
+      } catch(error) { notificationFailure('enumerate',error); }
+    }
     if (boundary.getPresented && result.permission === 'granted') {
-      try { await syncReminderDeliveries(await boundary.getScheduled(), await boundary.getPresented(), now.getTime()); }
+      try { await syncReminderDeliveries(pendingItems ?? await boundary.getScheduled(), await boundary.getPresented(), now.getTime()); }
       catch (error) { notificationFailure('response', error); }
     }
     return result;

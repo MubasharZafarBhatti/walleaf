@@ -1,7 +1,9 @@
+import { AdaptiveText as Text } from './AdaptiveText';
+import { themedStyles , colors, elevation, spacing } from '../theme';
+import { motionAllowed } from '../features/device';
 import { Ionicons } from '@expo/vector-icons';
 import { useRef, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { colors, elevation, spacing } from '../theme';
+import { Modal, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 const ARROW = 8;
 const EDGE = spacing.lg;
@@ -38,7 +40,7 @@ export function InfoTip({ text, label }: { text: string; label?: string }) {
         <Ionicons name="information-circle-outline" size={18} color={colors.muted} />
       </Pressable>
       {position ? (
-        <Modal visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
+        <Modal visible transparent animationType={!motionAllowed() ? 'none' : 'fade'} statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
           <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Close information" onPress={close} />
           <View
             pointerEvents="box-none"
@@ -62,13 +64,13 @@ export function InfoTip({ text, label }: { text: string; label?: string }) {
 export function LabelWithInfo({ label, info, textStyle }: { label: string; info?: string; textStyle?: object }) {
   return (
     <View style={styles.labelRow}>
-      <Text style={textStyle}>{label}</Text>
+      <Text style={[textStyle,{flexShrink:1}]}>{label}</Text>
       {info ? <InfoTip text={info} label={label} /> : null}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   icon: { marginLeft: spacing.xs, alignSelf: 'center' },
   labelRow: { flexDirection: 'row', alignItems: 'center' },
   bubble: {
@@ -87,4 +89,4 @@ const styles = StyleSheet.create({
     transform: [{ rotate: '45deg' }],
   },
   text: { color: colors.surface, fontSize: 14, lineHeight: 20 },
-});
+}));

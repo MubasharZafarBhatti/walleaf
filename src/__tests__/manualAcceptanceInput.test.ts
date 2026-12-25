@@ -134,11 +134,11 @@ test('Android system bar and form layout have one keyboard-resize owner', () => 
   const app = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf8');
   const forms = readFileSync(resolve(__dirname, '../components/forms.tsx'), 'utf8');
   const config = JSON.parse(readFileSync(resolve(__dirname, '../../app.json'), 'utf8'));
-  expect(app).toContain('<StatusBar hidden={false} style="dark" />');
+  expect(app).toContain('<StatusBar hidden={false} style={darkTheme(theme) ? "light" : "dark"} />');
   expect(forms).toContain("enabled={Platform.OS === 'ios'}");
   expect(forms).not.toContain('automaticallyAdjustKeyboardInsets');
   expect(config.expo.android.softwareKeyboardLayoutMode).toBe('resize');
-  expect(app).toContain("Appearance.setColorScheme('light')");
+  expect(app).toContain("Appearance.setColorScheme(dark ? 'dark' : 'light')");
   expect(app).toContain('SystemUI.setBackgroundColorAsync(colors.background)');
   expect(config.expo.backgroundColor).toBe('#EEF1EA');
   expect(config.expo.android.userInterfaceStyle).toBe('light');

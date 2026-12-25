@@ -26,8 +26,7 @@ export const REMINDER_CATEGORY_IDS: Record<ReminderCategory, string> = {
   review: 'expense-tracker-reminder-review',
 };
 
-/** Button order on the card: Got it | Snooze | Mark as paid. Snooze waits 3 hours.
- * Mark as paid records in the background (no app opening); only Review opens the app. */
+/** Individual reminder actions. Review opens the app. Quick mode permits background recording. */
 export const REMINDER_CATEGORY_BUTTONS: Record<ReminderCategory, { identifier: string; buttonTitle: string; opensApp: boolean }[]> = {
   expense: [
     { identifier: REMINDER_ACTIONS.READ, buttonTitle: 'Got it', opensApp: false },

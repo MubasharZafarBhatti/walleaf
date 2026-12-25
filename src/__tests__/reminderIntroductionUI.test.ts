@@ -6,6 +6,7 @@ import { ReminderNavigationReady } from '../navigation/ReminderNavigationContext
 import * as repo from '../database/repositories/repositories';
 import { localNotificationApi } from '../services/notifications/LocalNotificationApi';
 import { reminderDatabase } from './reminderFixtures';
+import { REMINDER_MANAGER } from '../services/notifications/ReminderConstants';
 import type { Settings } from '../types/models';
 
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
@@ -52,4 +53,22 @@ test('Settings shows no developer or test controls', async () => {
   const titles = view!.root.findAllByType(SecondaryButton).map(n => n.props.title);
   expect(titles).not.toContain('Replay Notification Introduction'); expect(titles).not.toContain('Send 15-second test reminder');
   expect(JSON.stringify(view!.toJSON())).not.toContain('Notification Error'); expect(await harness.financial()).toEqual(before);
+});
+
+test('scheduled preview filters expired and unrelated alerts, and sorts snoozes without modifying data', async () => {
+  await repo.setSetting(harness.db, 'notifications_enabled', 'true');
+  await mockData.refresh();
+  const before = await harness.financial();
+  await act(async () => { view = create(createElement(ReminderPreferences)); });
+  const alert = (title:string, delay:number, managedBy = REMINDER_MANAGER) => ({
+    content: { title, data: { managedBy, triggerTimestamp: Date.now() + delay, snoozed: title === 'Later' } },
+  });
+  jest.mocked(localNotificationApi.getAllScheduledNotificationsAsync).mockResolvedValue([
+    alert('Later', 90000), alert('First', 30000), alert('Expired', -1000), alert('Unrelated', 1000, 'other'),
+  ] as never);
+  await act(async () => view!.root.findAllByType(SecondaryButton).find(n => n.props.title === 'View scheduled reminders')!.props.onPress());
+  const { message } = mockDialog.showDialog.mock.calls.at(-1)![0];
+  expect(message).toMatch(/First[\s\S]*Snoozed/);
+  expect(message).not.toMatch(/Expired|Unrelated/);
+  expect(await harness.financial()).toEqual(before);
 });

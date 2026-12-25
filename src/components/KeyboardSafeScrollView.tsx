@@ -1,3 +1,4 @@
+import { motionAllowed } from "../features/device";
 import { createContext, useCallback, useEffect, useRef, useState } from 'react';
 import { Keyboard, ScrollView, View, type ScrollViewProps, type TextInput } from 'react-native';
 
@@ -40,7 +41,7 @@ export function KeyboardSafeScrollView({ children, contentContainerStyle, onLayo
         input.measureInWindow((_ix, iy, _iw, ih) => {
           if (focused.current !== input || keyboardTop.current === null || !height || !ih) return;
           const delta = focusScrollDelta(iy, ih, y, Math.min(y + height, keyboardTop.current));
-          if (delta) scroll.current?.scrollTo({ y: Math.max(0, offset.current + delta), animated: true });
+          if (delta) scroll.current?.scrollTo({ y: Math.max(0, offset.current + delta), animated: motionAllowed() });
         });
       });
     });

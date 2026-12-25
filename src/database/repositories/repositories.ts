@@ -22,6 +22,7 @@ import type {
 } from '../../types/models';
 import { saveSharedExpensePosting } from '../../services/sharedExpense/SharedExpenseService';
 import { accountTypeRows } from '../../services/accounts/AccountService';
+import { moneyToMinorUnits } from '../../utils/money';
 import { validateSetupInput, type SetupValidationInput } from '../../services/onboarding/OnboardingService';
 import { currencyRows } from '../../utils/currency';
 import { calculateNextRenewal, getSubscriptionDueStatus, validateSubscriptionInput, type SubscriptionInput } from '../../services/subscriptions/SubscriptionService';
@@ -108,8 +109,8 @@ async function requireActiveCategory(db: AppDb, id: string | null | undefined, t
 }
 
 /** Every account's currency, archived and removed ones included, so old records keep theirs. */
-export async function listAccountCurrencies(db: AppDb): Promise<{ id: string; currency: string }[]> {
-  return db.getAllAsync('SELECT id, currency FROM accounts;');
+export async function listAccountCurrencies(db: AppDb): Promise<{ id: string; currency: string; name: string }[]> {
+  return db.getAllAsync('SELECT id, currency, name FROM accounts;');
 }
 
 export async function listAccounts(db: AppDb): Promise<Account[]> {
@@ -511,6 +512,15 @@ export async function completeSetup(db: AppDb, input: SetupValidationInput): Pro
       'account_cash_default', 'Cash', 'CASH', input.currency,
       validation.startingCashMinor, ts, ts, 'LOCAL',
     );
+    let defaultId='account_cash_default';
+    if(input.extraAccount){
+      const extra=input.extraAccount;
+      const id=makeId('account');
+      await txn.runAsync('INSERT INTO accounts (id,name,type,currency,opening_balance_minor,created_at,updated_at,sync_status) VALUES (?,?,?,?,?,?,?,?)',id,extra.name.trim(),extra.type,input.currency,moneyToMinorUnits(extra.opening.trim()||'0'),ts,ts,'LOCAL');
+      if(input.cashEnabled===false)await txn.runAsync("UPDATE accounts SET is_archived=1 WHERE id='account_cash_default'");
+      if(input.choice==='EXTRA'||input.cashEnabled===false)defaultId=id;
+    }
+    if(input.choice)await setSetting(txn,'default_account_id',input.choice==='ASK'?'ASK':defaultId);
     await setSetting(txn, 'user_name', validation.name);
     await setSetting(txn, 'currency', input.currency);
     if (validation.monthlyPlanMinor !== null)

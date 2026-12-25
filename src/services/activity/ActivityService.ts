@@ -7,7 +7,7 @@ export type ActivityRange = 'ALL' | 'THIS_MONTH' | 'LAST_MONTH' | 'LAST_3_MONTHS
 /** DATE: newest activity date first (default). CREATED: most recently recorded first. */
 export type ActivityOrder = 'DATE' | 'CREATED';
 export function activityOrderSetting(value: string | null | undefined): ActivityOrder { return value === 'CREATED' ? 'CREATED' : 'DATE'; }
-export type ActivityFilters = { activityId?: string; type?: ActivityType; range?: ActivityRange; from?: string; to?: string; query?: string; accountId?: string; currency?: string; categoryId?: string; personId?: string; groupId?: string; limit?: number; order?: ActivityOrder };
+export type ActivityFilters = { accountIds?: string[]; activityId?: string; type?: ActivityType; range?: ActivityRange; from?: string; to?: string; query?: string; accountId?: string; currency?: string; categoryId?: string; personId?: string; groupId?: string; limit?: number; order?: ActivityOrder };
 export type ActivityRow = { id: string; kind: 'transaction' | 'person' | 'shared'; source_id: string; source: Transaction['source'] | 'PEOPLE'; type: ActivityType; title: string; note: string | null; amount_minor: number; occurred_on: string; created_at: string; account_id: string; destination_account_id: string | null; category_id: string | null; person_id: string | null; group_id: string | null; account_name: string; destination_name: string; category_name: string; person_name: string; group_name: string; label: string; account_cash_minor?: number | null; currency: string; destination_currency: string; destination_amount_minor?: number | null };
 
 export function activityDisplayLabel(row: Pick<ActivityRow, 'kind' | 'label'>): string {
@@ -93,7 +93,7 @@ export function isActivityDate(value: string) {
 }
 
 // Only explicit links suppress child rows. A persistent group is never an event link.
-export async function listActivity(db: AppDb, filters: ActivityFilters = {}): Promise<ActivityRow[]> {
+function activityQuery(filters: ActivityFilters) {
   const bounds = activityDateBounds(filters);
   if (filters.limit != null && (!Number.isSafeInteger(filters.limit) || filters.limit <= 0))
     throw new Error('Choose a valid activity limit.');
@@ -112,6 +112,11 @@ export async function listActivity(db: AppDb, filters: ActivityFilters = {}): Pr
   if (bounds.from) { clauses.push('a.occurred_on >= ?'); params.push(bounds.from); }
   if (bounds.to) { clauses.push('a.occurred_on <= ?'); params.push(bounds.to); }
   if (filters.currency) { clauses.push('(cur.currency = ? OR dest.currency = ?)'); params.push(filters.currency, filters.currency); }
+  if (filters.accountIds?.length) {
+    const slots=filters.accountIds.map(()=>'?').join(',');
+    clauses.push('(a.account_id IN ('+slots+') OR a.destination_account_id IN ('+slots+'))');
+    params.push(...filters.accountIds,...filters.accountIds);
+  }
   if (filters.accountId) { clauses.push('(a.account_id = ? OR a.destination_account_id = ?)'); params.push(filters.accountId, filters.accountId); }
   if (filters.personId) {
     clauses.push("(a.person_id = ? OR (a.kind = 'shared' AND EXISTS (SELECT 1 FROM split_participants sp WHERE sp.split_group_id = a.source_id AND sp.person_id = ?)))");
@@ -121,12 +126,12 @@ export async function listActivity(db: AppDb, filters: ActivityFilters = {}): Pr
     clauses.push("(instr(lower(a.title || ' ' || coalesce(a.note,'') || ' ' || coalesce(c.name,'') || ' ' || coalesce(ac.name,'') || ' ' || coalesce(dest.name,'') || ' ' || coalesce(p.name,'') || ' ' || coalesce(g.name,'') || ' ' || CASE WHEN a.kind = 'shared' THEN coalesce((SELECT group_concat(coalesce(person.name, sp.name), ' ') FROM split_participants sp LEFT JOIN people person ON person.id = sp.person_id WHERE sp.split_group_id = a.source_id),'') ELSE '' END), lower(?)) > 0 OR (a.kind = 'person' AND EXISTS (SELECT 1 FROM entry_allocations al JOIN allocation_targets target ON target.id = al.target_entry_id LEFT JOIN groups ag ON ag.id = target.group_id WHERE al.source_entry_id = a.source_id AND instr(lower(coalesce(ag.name,'') || ' ' || target.expense_title), lower(?)) > 0)))");
     params.push(filters.query.trim(), filters.query.trim());
   }
-  return db.getAllAsync<ActivityRow>(`WITH activity AS (
+  const sql = `WITH activity AS (
     SELECT 'transaction:' || t.id id, 'transaction' kind, t.id source_id, t.source, t.type, t.title, t.note, t.amount_minor, t.occurred_on, t.created_at, t.account_id, t.destination_account_id, t.category_id, NULL person_id, NULL group_id, t.account_id currency_account_id, t.destination_amount_minor,
       CASE t.type WHEN 'TRANSFER' THEN 'Move Money' WHEN 'INCOME' THEN 'Income' WHEN 'EXPENSE' THEN 'Expense' WHEN 'ADJUSTMENT' THEN 'Balance adjustment' ELSE 'Activity' END label
     FROM transactions t WHERE t.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM split_groups s WHERE s.deleted_at IS NULL AND (t.group_id = s.id OR (t.financial_event_id IS NOT NULL AND t.financial_event_id = s.financial_event_id)))
     UNION ALL
-    SELECT 'person:' || e.id, 'person', e.id, 'PEOPLE', 'PEOPLE', e.title, e.note, e.amount_minor, e.occurred_on, e.created_at, e.account_id, NULL, NULL, e.person_id, NULL, e.account_id, NULL,
+    SELECT 'person:' || e.id, 'person', e.id, 'PEOPLE', 'PEOPLE', e.title, e.note, coalesce(e.settlement_cash_minor, e.amount_minor), e.occurred_on, e.created_at, e.account_id, NULL, NULL, e.person_id, NULL, e.account_id, NULL,
       CASE WHEN EXISTS (SELECT 1 FROM entry_allocations al WHERE al.source_entry_id = e.id) THEN CASE WHEN e.type IN ('GIVEN','PAID_BACK') THEN 'Payment sent for shared bills' ELSE 'Payment received for shared bills' END ELSE CASE e.type WHEN 'GIVEN' THEN 'You gave' WHEN 'BORROWED_FROM' THEN 'You borrowed' WHEN 'PAID_BACK' THEN 'Paid back' WHEN 'RECEIVED_BACK' THEN 'Received back' ELSE 'Adjustment' END END
     FROM person_entries e WHERE e.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM split_groups s WHERE s.deleted_at IS NULL AND (e.split_group_id = s.id OR (e.financial_event_id IS NOT NULL AND e.financial_event_id = s.financial_event_id)))
     UNION ALL
@@ -137,6 +142,33 @@ export async function listActivity(db: AppDb, filters: ActivityFilters = {}): Pr
      coalesce(ac.name,'Unavailable account') account_name, coalesce(dest.name,'') destination_name, coalesce(c.name,'') category_name, coalesce(p.name,'') person_name, coalesce(g.name,'') group_name
   FROM activity a LEFT JOIN accounts cur ON cur.id = a.currency_account_id LEFT JOIN accounts ac ON ac.id = a.account_id LEFT JOIN accounts dest ON dest.id = a.destination_account_id LEFT JOIN categories c ON c.id = a.category_id LEFT JOIN people p ON p.id = a.person_id LEFT JOIN groups g ON g.id = a.group_id
    ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
+   `;
+   return {sql,params};
+}
+
+export type DailyActivity = {day:string; currency:string; spent:number; earned:number; count:number};
+export function activityTotals(db:AppDb,filters:ActivityFilters){
+ const {sql,params}=activityQuery(filters);
+ return db.getAllAsync<DailyActivity>(`SELECT occurred_on day,currency,count(*) count,
+   sum(CASE WHEN type='EXPENSE' THEN amount_minor WHEN kind='shared' THEN coalesce(
+    (SELECT sum(sp.share_minor) FROM split_participants sp WHERE sp.split_group_id=r.source_id AND sp.is_self=1),0) ELSE 0 END) spent,
+   sum(CASE WHEN type='INCOME' THEN amount_minor ELSE 0 END) earned
+   FROM (${sql}) r GROUP BY occurred_on,currency ORDER BY occurred_on DESC`,...params);
+}
+
+export async function calendarDestination(db:AppDb,tx:Transaction){
+  let shared=tx.source==='SPLIT'?tx.group_id:null;
+  if(!shared && tx.source==='SPLIT' && tx.financial_event_id){
+    shared=(await db.getFirstAsync<{id:string}>('SELECT id FROM split_groups WHERE financial_event_id=? AND deleted_at IS NULL LIMIT 1',tx.financial_event_id))?.id;
+  }
+  const kind=shared?'shared':'transaction';
+  const sourceId=shared||tx.id;
+  return {kind,sourceId};
+}
+
+export async function listActivity(db: AppDb, filters: ActivityFilters = {}): Promise<ActivityRow[]> {
+  const {sql,params}=activityQuery(filters);
+  return db.getAllAsync<ActivityRow>(`${sql}
    ORDER BY ${filters.order === 'CREATED' ? '' : 'a.occurred_on DESC, '}CASE WHEN trim(a.created_at) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' THEN julianday(a.created_at) END DESC,
      a.id ASC ${filters.limit ? 'LIMIT ?' : ''};`, ...params, ...(filters.limit ? [filters.limit] : []));
 }

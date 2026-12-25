@@ -1,3 +1,5 @@
+import { MotionView } from "../components/Motion";
+import { AdjustmentSummary } from './AdjustmentHistoryScreen';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { BackHeader, Picker } from '../components/forms';
@@ -53,7 +55,8 @@ export function InsightsScreen({ navigation }: any) {
   } catch (caught) {
     error = caught instanceof Error ? caught.message : 'Could not calculate insights.';
   }
-  const colorFor = (index: number) => index < DONUT_SLICES ? chartPalette[index] : chartOtherColor;
+  const palette = colors.primary === chartPalette[0] ? chartPalette : [colors.primary, colors.secondary, colors.accent, colors.positive, colors.negative];
+  const colorFor = (index: number) => index < DONUT_SLICES ? palette[index] : chartOtherColor;
   const donutSegments = report ? [
     ...report.categories.slice(0, DONUT_SLICES).map((category, index) => ({ key: category.id, value: category.amountMinor, color: colorFor(index) })),
     { key: 'other', value: report.categories.slice(DONUT_SLICES).reduce((sum, category) => sum + category.amountMinor, 0), color: chartOtherColor },
@@ -69,6 +72,7 @@ export function InsightsScreen({ navigation }: any) {
   return <Screen scroll>
     <BackHeader title="Insights" />
     <CurrencySwitch />
+    <ListRow card icon="document-text-outline" title="Monthly report" subtitle="Compare payments and save PDF or CSV" onPress={() => navigation.navigate('Report')} />
     <CurrencyProvider currency={currency}>
     <Picker label="Date range" value={range} setValue={(value) => setRange(value as InsightsRange)} rows={rangeRows} />
     {range === 'CUSTOM' ? <>
@@ -77,7 +81,8 @@ export function InsightsScreen({ navigation }: any) {
     </> : null}
     {error ? <Text accessibilityRole="alert" style={{ color: colors.negative }}>{error}</Text> : null}
     {report ? <>
-      <Text style={{ color: colors.muted }}>{`${displayFullDate(report.from)} to ${displayFullDate(report.to)}`}</Text>
+      <ListRow card title="View transactions" icon="receipt-outline" onPress={()=>navigation.navigate('RangeActivity',{from:report.from,to:report.to,currency})}/>
+      <MotionView trigger={range} style={{alignSelf:"flex-start", paddingBottom:4, borderBottomWidth:2, borderBottomColor:colors.primary}}><Text style={{ color: colors.muted }}>{`${displayFullDate(report.from)} to ${displayFullDate(report.to)}`}</Text></MotionView>
       <SectionHeader title="Personal financial result" />
       <Card>
         <ListRow title="Personal spending" subtitle="Expenses plus only your share of shared bills" right={<MoneyText amount={-report.personalSpendingMinor} type="negative" />} />
@@ -99,6 +104,9 @@ export function InsightsScreen({ navigation }: any) {
         <ListRow title="Net People position" right={<MoneyText amount={report.netPeoplePositionMinor} type={report.netPeoplePositionMinor >= 0 ? 'positive' : 'negative'} />} />
         {!report.peopleOweYouMinor && !report.youOwePeopleMinor ? <Text style={{ color: colors.muted }}>No current People balances.</Text> : null}
       </Card>
+
+      <AdjustmentSummary entries={entries} from={report.from} to={report.to}
+        onOpen={() => navigation.navigate('AdjustmentHistory', { currency })} />
 
       <SectionHeader title="Spending by category" />
       {report.categories.length ? <Card>

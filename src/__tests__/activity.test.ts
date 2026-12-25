@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import * as SQLite from 'expo-sqlite';
 import { openAppDatabase, type AppDb } from '../database/database';
 import * as repo from '../database/repositories/repositories';
-import { activityDateBounds, activitySubtitle, legacyReadOnlyMessage, listActivity, ordinaryReadOnlyReason, plannedReadOnlyMessage, readSharedEvent, subscriptionReadOnlyMessage } from '../services/activity/ActivityService';
+import { calendarDestination, activityDateBounds, activitySubtitle, legacyReadOnlyMessage, listActivity, ordinaryReadOnlyReason, plannedReadOnlyMessage, readSharedEvent, subscriptionReadOnlyMessage } from '../services/activity/ActivityService';
 import { readGroupSnapshot } from '../services/groups/GroupService';
 import { deleteTransaction, updateTransaction } from '../services/finance/TransactionService';
 import { deleteSharedExpense, saveSharedExpensePosting, sharedReadOnlyReason, updateSharedExpense, type SharedExpensePostingInput } from '../services/sharedExpense/SharedExpenseService';
@@ -649,4 +649,19 @@ test.each(['transaction', 'person', 'shared'])('soft-deleted %s event sibling st
   await expect(deleteTransaction(db, tx.id, tx.updated_at)).rejects.toThrow(legacyReadOnlyMessage);
   expect(snapshot()).toBe(before);
   expect(await balances()).toEqual(accounting);
+});
+
+test('calendar resolves the same detail route for entry 1, 100 and 101 with identical titles, dates and amounts',async()=>{
+  for(let i=0;i<101;i++)await normal();
+  const sorted=await listActivity(db);
+  const txs=await repo.listTransactions(db);
+  for(const i of [0,99,100]){
+    const tx=txs.find(t=>t.id===sorted[i].source_id)!;
+    expect(await calendarDestination(db,tx)).toEqual({sourceId:tx.id,kind:'transaction'});
+  }
+});
+test('calendar resolves the personal share to its shared bill',async()=>{
+  const bill=await saveSharedExpensePosting(db,input());
+  const [tx]=await repo.listTransactions(db);
+  expect(await calendarDestination(db,tx)).toEqual({sourceId:bill.splitGroup.id,kind:'shared'});
 });

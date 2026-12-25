@@ -7,7 +7,7 @@ import {
   isPersonalSpendingTransaction,
 } from '../budget/BudgetService';
 import { calculateAccountBalance, calculateTotalAccountCashChange } from '../finance/FinanceService';
-import { calculatePersonBalance } from '../people/PeopleBalanceService';
+import { personEntryDelta } from '../people/PeopleBalanceService';
 import { getSubscriptionDueStatus, normalizedMonthlyCost } from '../subscriptions/SubscriptionService';
 
 export type InsightsRange = Exclude<ActivityRange, 'ALL'>;
@@ -88,9 +88,15 @@ export function buildInsightsSnapshot(input: {
   const totalAccountBalanceMinor = input.accounts
     .filter((account) => !account.deleted_at && !account.is_archived)
     .reduce((sum, account) => addMoney(sum, calculateAccountBalance(account, input.transactions, input.peopleEntries)), 0);
+  const balances = new Map<string, number>();
+  for (const entry of input.peopleEntries) {
+    if (!entry.deleted_at) balances.set(entry.person_id, addMoney(
+      balances.get(entry.person_id) ?? 0, personEntryDelta(entry.type, entry.amount_minor),
+    ));
+  }
   const personBalances = input.people
     .filter((person) => !person.deleted_at)
-    .map((person) => calculatePersonBalance(input.peopleEntries.filter((entry) => !entry.deleted_at && entry.person_id === person.id)));
+    .map((person) => balances.get(person.id) ?? 0);
   const peopleOweYouMinor = personBalances.filter((balance) => balance > 0).reduce(addMoney, 0);
   const youOwePeopleMinor = personBalances.filter((balance) => balance < 0).reduce((sum, balance) => addMoney(sum, -balance), 0);
   const netPeoplePositionMinor = addMoney(peopleOweYouMinor, -youOwePeopleMinor);

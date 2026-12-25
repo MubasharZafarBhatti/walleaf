@@ -1,3 +1,5 @@
+import { preferences } from '../features/device';
+import { palettes, themeName, darkTheme } from './palettes';
 export const colors = {
   background: '#EEF1EA',
   surface: '#F7F8F4',
@@ -54,3 +56,24 @@ export const elevation = {
   level2: { elevation: 3, shadowColor: '#26332D', shadowOpacity: 0.12, shadowRadius: 4, shadowOffset: { width: 0, height: 2 } },
   level3: { elevation: 6, shadowColor: '#26332D', shadowOpacity: 0.18, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } },
 } as const;
+
+const restyle = new Set<() => void>();
+export function themedStyles<T extends object>(factory: () => T): T {
+  const sheet = { ...factory() };
+  restyle.add(() => Object.assign(sheet, factory()));
+  return sheet;
+}
+export function applyPalette(value: string) {
+  const name = themeName(value);
+  const [background, surface, primary, text, muted, border, container, secondary, accent] = palettes[name];
+  const dark = darkTheme(name);
+  Object.assign(colors, { background, surface, primary, text, muted, border, secondary, accent,
+    positive: dark ? '#86E8AB' : '#34734F', negative: dark ? '#FF9997' : '#A54A44',
+    warning: dark ? '#FFCE83' : '#926211' });
+  Object.assign(tones, { surfaceContainer: name === 'Sage' ? '#F2F4EF' : surface,
+    primaryContainer: container, onPrimaryContainer: name === 'Sage' ? '#22392F' : text,
+    pressed: name === 'Sage' ? '#E2EAE4' : container,
+    negativeContainer: dark ? '#45272F' : '#F5E9E7', positiveContainer: name === 'Sage' ? '#E7F0E9' : container });
+  restyle.forEach((refresh) => refresh());
+}
+applyPalette(preferences().theme);

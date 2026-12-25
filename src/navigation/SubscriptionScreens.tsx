@@ -132,23 +132,23 @@ export function SubscriptionDetailScreen({ route, navigation }: any) {
     <CurrencyProvider currency={accountCurrency.get(sub.account_id) ?? mainCurrency}>
     <Card>
       <MoneyText amount={sub.amount_minor} style={{ fontSize: 28 }} />
-      <Text>Status: {due.label}</Text>
-      <Text>Category: {sub.category_name ?? 'Unavailable category'}</Text>
-      <Text>Account: {sub.account_name ? accountLabel({ name: sub.account_name, currency: accountCurrency.get(sub.account_id) ?? mainCurrency }) : 'Unavailable account'}</Text>
-      <Text>Frequency: {formatRecurrenceLabel(sub.frequency_type, sub.frequency_interval)}</Text>
-      <Text>Next billing: {displayFullDate(sub.next_renewal_date)}</Text>
-      <Text>Started: {displayFullDate(sub.start_date)}</Text>
-      {sub.end_date ? <Text>Tracking ends: {displayFullDate(sub.end_date)}</Text> : null}
-      {sub.total_cycles != null ? <Text>Recorded cycles: {sub.completed_cycles} of {sub.total_cycles}</Text> : null}
-      <Text>Note: {sub.note || 'None'}</Text>
-      <Text>Estimated monthly cost (reporting only)</Text><MoneyText amount={normalizedMonthlyCost(sub)} />
-      <Text>Reminder preference: {sub.reminder_enabled ? reminderOffsetLabel(sub.reminder_days_before, 'On the renewal date') : 'Off'}</Text>
+      <Text style={{ color: colors.text }}>Status: {due.label}</Text>
+      <Text style={{ color: colors.text }}>Category: {sub.category_name ?? 'Unavailable category'}</Text>
+      <Text style={{ color: colors.text }}>Account: {sub.account_name ? accountLabel({ name: sub.account_name, currency: accountCurrency.get(sub.account_id) ?? mainCurrency }) : 'Unavailable account'}</Text>
+      <Text style={{ color: colors.text }}>Frequency: {formatRecurrenceLabel(sub.frequency_type, sub.frequency_interval)}</Text>
+      <Text style={{ color: colors.text }}>Next billing: {displayFullDate(sub.next_renewal_date)}</Text>
+      <Text style={{ color: colors.text }}>Started: {displayFullDate(sub.start_date)}</Text>
+      {sub.end_date ? <Text style={{ color: colors.text }}>Tracking ends: {displayFullDate(sub.end_date)}</Text> : null}
+      {sub.total_cycles != null ? <Text style={{ color: colors.text }}>Recorded cycles: {sub.completed_cycles} of {sub.total_cycles}</Text> : null}
+      <Text style={{ color: colors.text }}>Note: {sub.note || 'None'}</Text>
+      <Text style={{ color: colors.text }}>Estimated monthly cost (reporting only)</Text><MoneyText amount={normalizedMonthlyCost(sub)} />
+      <Text style={{ color: colors.text }}>Reminder preference: {sub.reminder_enabled ? reminderOffsetLabel(sub.reminder_days_before, 'On the renewal date') : 'Off'}</Text>
       {reminderAck ? <Text style={{ color: colors.muted }}>{formatReminderAck(reminderAck)}</Text> : null}
-      <Text>Trial / cancellation reminder: {sub.cancellation_reminder_enabled && sub.cancellation_reminder_date ? displayFullDate(sub.cancellation_reminder_date) : 'Off'}</Text>
+      <Text style={{ color: colors.text }}>Trial / cancellation reminder: {sub.cancellation_reminder_enabled && sub.cancellation_reminder_date ? displayFullDate(sub.cancellation_reminder_date) : 'Off'}</Text>
       <LabelWithInfo label="When to mark it paid" info="Mark Paid when the renewal actually happens. Pause and Resume do not move money or create missed payments." textStyle={{ color: colors.muted }} />
     </Card>
     {editor ? <Card>
-      <Text>Changes apply to future tracking. Recorded payments stay unchanged.</Text>
+      <Text style={{ color: colors.text }}>Changes apply to future tracking. Recorded payments stay unchanged.</Text>
       <TextField label="Name" placeholder="Netflix" value={editor.draft.name} onChangeText={(v) => set('name', v)} />
       <TextField label="Amount" placeholder="1500" value={editor.draft.amount} onChangeText={(v) => set('amount', v)} keyboardType="decimal-pad" />
       <Picker label="Category" value={editor.draft.category} setValue={(v) => set('category', v)} rows={categoryRows(categories.filter((c) => c.type === 'EXPENSE' && !c.is_archived))} />

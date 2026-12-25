@@ -1,17 +1,25 @@
+import { themedStyles , colors } from '../theme';
 import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Card, PrimaryButton, SecondaryButton } from './common';
+import { saveOption, device } from '../features/device';
+import { Card, PrimaryButton, SecondaryButton, TextField } from './common';
 import { useAppDialog } from './dialogs/AppDialogProvider';
 import { useAppData } from '../hooks/useAppData';
 import { backupService } from '../services/backup/BackupService';
 import * as files from '../services/backup/BackupFiles';
-import { colors } from '../theme';
 import { LabelWithInfo } from './InfoTip';
 
 export function BackupActions() {
-  const { restoreBackup } = useAppData();
+  const { db, restoreBackup } = useAppData();
   const dialog = useAppDialog();
   const locked = useRef(false);
+  const [protectedMode, setProtected] = useState(false);
+  const [password, setPassword] = useState('');
+  const [repeat, setRepeat] = useState('');
+  const [encrypted, setEncrypted] = useState('');
+  function resetPassword() {
+    setProtected(false); setEncrypted(''); setPassword(''); setRepeat('');
+  }
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<{ text: string; preview: Awaited<ReturnType<typeof backupService.preview>> } | null>(null);
   const run = async (work: () => Promise<void>) => {
@@ -23,12 +31,31 @@ export function BackupActions() {
       dialog.showDialog({ title: 'Backup action could not finish', message: error instanceof Error ? error.message : 'Please try again. Your existing data has not been replaced.' });
     } finally { locked.current = false; setBusy(false); }
   };
+  const confirmCopy = async (start:string) => {
+    if(device && await dialog.confirm({title:'Did you save a copy?',message:'Confirm only after checking the file was saved. This resets your backup reminder.',cancelText:'Unconfirmed',confirmText:'Saved'})){
+      await saveOption('lastBackup',start);
+      if(db)await (await import('../services/notifications/NotificationService')).queueAppReminderReconciliation(db);
+    }
+  };
   const exportBackup = () => run(async () => {
-    await files.shareBackup(await backupService.export());
+    const start=new Date().toISOString();
+    if (!protectedMode) { await files.shareBackup(await backupService.export()); return confirmCopy(start); }
+    if (!device) throw Error('Use the Android build for encrypted backups.');
+    if (password.length < 12 || password !== repeat) throw Error('Use at least 12 characters and enter the same password twice.');
+    const wrapped = await device.protect(await backupService.export(), password, false);
+    resetPassword();
+    await files.shareBackup(wrapped, true);
+    await confirmCopy(start);
   });
   const importBackup = () => run(async () => {
-    const text = await files.selectBackup();
+    let text = encrypted || await files.selectBackup();
     if (text === null) return;
+    if (/^\s*\{\s*"encrypted"\s*:/.test(text)) {
+      if (!encrypted) { resetPassword(); setSelected(null); setEncrypted(text); return; }
+      if (!device) throw Error('Use the Android build for encrypted backups.');
+      text = await device.protect(text, password, true);
+      resetPassword();
+    }
     const preview = await backupService.preview(text);
     setSelected({ text, preview });
   });
@@ -50,9 +77,18 @@ export function BackupActions() {
   });
   return <Card>
     <View style={styles.content}>
-      <LabelWithInfo label="Local backup" info="Backup files contain your personal financial data in readable form. Store them safely. Nothing is uploaded automatically. Restore replaces the data on this phone; choosing a file first only reads and previews it." textStyle={styles.heading} />
-      <SecondaryButton title="Export Backup" onPress={exportBackup} disabled={busy} />
-      <SecondaryButton title="Import / Restore Backup" onPress={importBackup} disabled={busy} />
+      <LabelWithInfo label="Local backup" info="Standard exports are readable JSON. A password protects only the file you export. Store them safely. Nothing is uploaded automatically. Restore replaces the data on this phone; choosing a file first only reads and previews it." textStyle={styles.heading} />
+      {protectedMode || encrypted ? <>
+        <Text style={styles.helper}>{encrypted ? 'Enter the backup password to preview the file.' : 'Keep this password safe. It cannot be recovered. Only this export is encrypted.'}</Text>
+        <TextField label="Backup password" secureTextEntry autoCapitalize="none" autoCorrect={false} value={password} onChangeText={setPassword} />
+        {protectedMode ? <TextField label="Confirm password" secureTextEntry autoCapitalize="none" autoCorrect={false} value={repeat} onChangeText={setRepeat} /> : null}
+        <PrimaryButton title={encrypted ? 'Unlock preview' : 'Save encrypted backup'} onPress={encrypted ? importBackup : exportBackup} disabled={busy || !password} />
+        <SecondaryButton title="Cancel" onPress={resetPassword} disabled={busy} />
+      </> : <>
+        <SecondaryButton title="Export Backup" onPress={exportBackup} disabled={busy} />
+        <SecondaryButton title="Password-protected export" onPress={() => { setSelected(null); setProtected(true); }} disabled={busy} />
+        <SecondaryButton title="Import / Restore Backup" onPress={importBackup} disabled={busy} />
+      </>}
       {busy && <Text accessibilityLiveRegion="polite" style={styles.helper}>Working…</Text>}
       {selected && <View style={styles.content}>
         <Text style={styles.heading}>Restore preview</Text>
@@ -69,8 +105,8 @@ export function BackupActions() {
     </View>
   </Card>;
 }
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   content: { gap: 12 },
   heading: { color: colors.text, fontSize: 18, fontWeight: '600' },
   helper: { color: colors.muted, fontSize: 14, lineHeight: 20 },
-});
+}));

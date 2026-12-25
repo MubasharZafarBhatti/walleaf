@@ -1,5 +1,6 @@
+import { AdaptiveText as Text } from '../components/AdaptiveText';
 import { useEffect, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { Card, EmptyState, ListRow, MoneyText, PrimaryButton, SecondaryButton, TextField } from '../components/common';
 import { useAppDialog } from '../components/dialogs/AppDialogProvider';
@@ -10,13 +11,13 @@ import { useAppData } from '../hooks/useAppData';
 import { useCurrencyInfo } from '../hooks/useCurrencyInfo';
 import { useDirtyForm } from '../hooks/useDirtyForm';
 import { useSubmitGuard } from '../hooks/useSubmitGuard';
-import { AccountArchiveError, accountActivityEffect, accountHasRecords, adjustAccountBalance, archiveAccount, formatAccountType, listArchivedAccounts, readAccountSnapshot, renameAccount, restoreAccount, type AccountSnapshot } from '../services/accounts/AccountService';
+import { accountTypeRows, accountActivityEffect, accountHasRecords, adjustAccountBalance, archiveAccount, formatAccountType, listArchivedAccounts, readAccountSnapshot, renameAccount, restoreAccount, type AccountSnapshot } from '../services/accounts/AccountService';
 import { activitySubtitle } from '../services/activity/ActivityService';
 import type { Account } from '../types/models';
 import { colors, spacing } from '../theme';
 import { displayListDate } from '../utils/date';
 import { formatMoney, signedMoneyToMinorUnits } from '../utils/money';
-import { changedName } from '../utils/formValidation';
+
 import { LabelWithInfo } from '../components/InfoTip';
 import { accountIcon, activityIcon } from '../utils/icons';
 
@@ -60,66 +61,32 @@ export function ArchivedAccountsPanel({ navigation }: any) {
 
 export function AccountDetailScreen({ navigation, route }: any) {
   const { db, accounts, refresh } = useAppData();
-  const { mainCurrency, currencies } = useCurrencyInfo();
-  const { confirm, showDialog } = useAppDialog();
+  const { currencies } = useCurrencyInfo();
+  const { showDialog } = useAppDialog();
   const form = useSubmitGuard(refresh);
   const accountId = route.params.accountId as string;
   const { snapshot, error, retry } = useAccountSnapshot(accountId);
   // Everything on this screen is in the account's own currency.
-  const fmt = (amount: number) => formatMoney(amount, snapshot?.account.currency ?? mainCurrency);
   const restore = () => form.submit(async () => {
     if (!db || !snapshot) return;
     try { await restoreAccount(db, accountId, snapshot.account.updated_at); await form.saved('Account restored', retry); }
     catch (reason) { showDialog({ title: reason instanceof Error && reason.message === 'ACCOUNT_NAME_EXISTS' ? 'Duplicate account' : 'Could not restore account', message: reason instanceof Error && reason.message === 'ACCOUNT_NAME_EXISTS' ? 'An active account already uses this name. Rename that account before restoring this history.' : reason instanceof Error ? reason.message : 'Please try again.' }); }
   });
-  const archive = () => {
-    if (!db || !snapshot || snapshot.account.is_archived) return;
-    if (snapshot.currentBalanceMinor !== 0) {
-      showDialog({
-        title: 'Account still has money',
-        message: `This account still has ${fmt(snapshot.currentBalanceMinor)}. Move the money or adjust the balance before archiving.`,
-      });
-      return;
-    }
-    void form.submit(async () => {
-      if (!await confirm({
-        title: 'Archive account?',
-        message: 'The account will be hidden from new entries. Historical records will be kept.',
-        destructive: true,
-        cancelText: 'Cancel',
-        confirmText: 'Archive',
-      })) return;
-      try {
-        await archiveAccount(db, accountId, snapshot.account.updated_at);
-        await form.saved('Account archived', retry);
-      } catch (reason) {
-        const balance = reason instanceof AccountArchiveError ? reason.balanceMinor : undefined;
-        showDialog({
-          title: 'Could not archive',
-          message: balance == null
-            ? reason instanceof Error ? reason.message : 'Please reopen this account.'
-            : `This account still has ${fmt(balance)}. Move the money or adjust the balance before archiving.`,
-        });
-      }
-    });
-  };
   if (!snapshot) return <FormScreen title="Account"><EmptyState title={error || 'Loading account...'} />{error ? <SecondaryButton title="Retry" onPress={retry} /> : null}</FormScreen>;
   const { account, currentBalanceMinor, activity } = snapshot;
   return <FormScreen title={account.name}>
     <CurrencyProvider currency={account.currency}>
     <Card>
-      <Text style={{ color: colors.muted }}>{formatAccountType(account.type)}{currencies.length > 1 ? ` | ${account.currency}` : ''}{account.is_archived ? ' | Archived' : ''}</Text>
+      {(account.name.toLowerCase()!==formatAccountType(account.type).toLowerCase() || currencies.length>1 || !!account.is_archived) && <Text style={{ color: colors.muted }}>{formatAccountType(account.type)}{currencies.length > 1 ? ` | ${account.currency}` : ''}{account.is_archived ? ' | Archived' : ''}</Text>}
       <Text style={{ marginTop: spacing.sm, color: colors.muted }}>Current balance</Text>
       <MoneyText amount={currentBalanceMinor} type="neutral" style={{ fontSize: 28 }} />
       <View style={{ marginTop: spacing.md }}><LabelWithInfo label="Opening balance" info="Money already in this account when you added it. It was not recorded as income." textStyle={{ color: colors.muted }} /></View>
       <MoneyText amount={account.opening_balance_minor} type="neutral" />
     </Card>
     {!account.is_archived ? <>
-      <PrimaryButton title="Edit Account" disabled={form.saving} onPress={() => navigation.navigate('AccountEdit', { accountId })} />
-      <SecondaryButton title="Adjust Balance" disabled={form.saving} onPress={() => navigation.navigate('AccountAdjust', { accountId })} />
-      <SecondaryButton title="Move Money" disabled={form.saving || accounts.length < 2} onPress={() => navigation.navigate('TransactionForm', { type: 'TRANSFER', accountId })} />
+      <PrimaryButton title="Move Money" disabled={form.saving || accounts.length < 2} onPress={() => navigation.navigate('TransactionForm', { type: 'TRANSFER', accountId })} />
+      <SecondaryButton title="Edit Account" disabled={form.saving} onPress={() => navigation.navigate('AccountEdit', { accountId })} />
       {accounts.length < 2 ? <Text style={{ color: colors.muted }}>Add another account before moving money.</Text> : null}
-      <SecondaryButton title="Archive Account" disabled={form.saving} onPress={archive} />
     </> : <Card><Text style={{ color: colors.muted }}>This archived account remains available for historical records.</Text><PrimaryButton title="Restore Account" onPress={restore} saving={form.saving} /></Card>}
     <Text style={{ marginTop: spacing.lg, marginBottom: spacing.sm, color: colors.text, fontWeight: '700' }}>Recent activity</Text>
     {activity.length ? activity.map((item) => {
@@ -142,7 +109,8 @@ export function AccountDetailScreen({ navigation, route }: any) {
 export function AccountEditScreen({ navigation, route }: any) {
   const { db, refresh } = useAppData();
   const { currencies, mainCurrency } = useCurrencyInfo();
-  const { showDialog } = useAppDialog();
+  const { showDialog,confirm } = useAppDialog();
+  const [type,setType]=useState<Account['type']>();
   const form = useSubmitGuard(refresh);
   const accountId = route.params.accountId as string;
   const { snapshot, error, retry } = useAccountSnapshot(accountId);
@@ -164,11 +132,37 @@ export function AccountEditScreen({ navigation, route }: any) {
     return () => { active = false; };
   }, [db, accountId, snapshot]);
   const currencyChanged = !!snapshot && !!currency && currency !== snapshot.account.currency;
-  const dirty = useDirtyForm(!!snapshot && (name.trim() !== snapshot.account.name || currencyChanged), form.isSaving);
+  const changed=!!snapshot && !!currency && (name.trim()!==snapshot.account.name || currencyChanged || (!!type && type!==snapshot.account.type));
+  const dirty=useDirtyForm(changed,form.isSaving);
+  const closeAccount=async (adjust=false):Promise<void>=>{
+    if(!snapshot||!db||changed||form.isSaving())return;
+    const amount=snapshot.currentBalanceMinor;
+    const currencyCode=snapshot.account.currency;
+    if(amount && !adjust) {
+      showDialog({title:'Account still has money',
+        message:'Balance '+formatMoney(amount,currencyCode)+'. Move the money or adjust the balance before removing this account. History stays in Archived accounts.',
+        actions:[
+          {text:'Move Money',onPress:()=>navigation.navigate('TransactionForm',{type:'TRANSFER',accountId})},
+          {text:'Adjust Balance',onPress:()=>navigation.navigate('AccountAdjust',{accountId})},
+          ...(accountId==='account_cash_default'?[]:[{text:'Adjust to zero and remove',variant:'destructive' as const,onPress:()=>closeAccount(true)}]),
+          {text:'Cancel'}]});
+      return;
+    }
+    if(!await confirm({title:adjust?'Adjust to zero and remove?':'Remove from Accounts?',
+      message:(adjust?'This records a balance adjustment of '+formatMoney(-amount,currencyCode)+'. No money will be transferred. ':'')+
+      'This account will move to Archived accounts. All history stays available. Restoring the account does not reverse adjustments.',
+      destructive:true,confirmText:adjust?'Adjust and remove':'Remove',cancelText:'Cancel'}))return;
+    await form.submit(async()=>{
+      try{
+        await archiveAccount(db,accountId,snapshot.account.updated_at,adjust?{expectedBalance:amount,keepEntry:true}:undefined);
+        await form.saved('Account archived',()=>dirty.leave(()=>navigation.popTo('Accounts')),true);
+      }catch(e){showDialog({title:'Could not close account',message:e instanceof Error?e.message:'Try again.'});}
+    });
+  };
   const save = () => form.submit(async () => {
     if (!db || !snapshot) return;
     try {
-      await renameAccount(db, accountId, snapshot.account.updated_at, name, currency || snapshot.account.currency);
+      await renameAccount(db, accountId, snapshot.account.updated_at, name, currency || snapshot.account.currency,type);
       await form.saved('Account updated', () => dirty.leave(() => navigation.goBack()), true);
     } catch (reason) {
       showDialog({
@@ -180,15 +174,15 @@ export function AccountEditScreen({ navigation, route }: any) {
   if (!snapshot) return <FormScreen title="Edit Account"><EmptyState title={error || 'Loading account...'} />{error ? <SecondaryButton title="Retry" onPress={retry} /> : null}</FormScreen>;
   return <FormScreen title="Edit Account">
     <TextField label="Account name" placeholder="Meezan Bank" value={name} onChangeText={setName} />
-    <Card>
-      <LabelWithInfo label="Account type" info="The type can't be changed, so existing history stays clear." textStyle={{ color: colors.muted }} />
-      <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>{formatAccountType(snapshot.account.type)}</Text>
-    </Card>
+    {accountId==='account_cash_default'?<Text style={{color:colors.muted}}>Cash · Protected account</Text>:<Picker label="Account type" value={type??snapshot.account.type} setValue={setType} rows={accountTypeRows.filter(([id])=>id!=='EWALLET'||snapshot.account.type==='EWALLET')}/>}
     {currencies.length < 2 && snapshot.account.currency === mainCurrency ? null : locked ? <Card>
       <LabelWithInfo label="Currency" info="This account already has records, so its currency stays the same and its history keeps its meaning. For money in another currency, add a new account." textStyle={{ color: colors.muted }} />
       <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>{currencyRows.find(([code]) => code === snapshot.account.currency)?.[1] ?? snapshot.account.currency}</Text>
     </Card> : <Picker label="Currency" info="Can be changed while the account has no records." value={currency || snapshot.account.currency} setValue={setCurrency} rows={currencyRows} />}
-    <PrimaryButton title="Save" onPress={save} saving={form.saving} disabled={!changedName(name, snapshot.account.name) && !currencyChanged} />
+    <PrimaryButton title="Save" onPress={save} saving={form.saving} disabled={!changed||!name.trim()} />
+    <SecondaryButton title="Adjust Balance" disabled={changed||form.saving} onPress={()=>navigation.navigate('AccountAdjust',{accountId})}/>
+    <SecondaryButton title="Remove from Accounts" destructive disabled={changed||form.saving} onPress={()=>closeAccount(false)}/>
+    {changed && <Text style={{color:colors.muted}}>Save changes before managing this account.</Text>}
   </FormScreen>;
 }
 

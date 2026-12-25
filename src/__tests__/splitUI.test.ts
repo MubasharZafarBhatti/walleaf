@@ -57,7 +57,14 @@ beforeEach(async () => {
   mockData.entries = []; mockData.transactions = [];
 });
 afterEach(async () => { if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; sqlite.close(); jest.restoreAllMocks(); });
-const render = async (params: object = {}) => act(async () => { renderer = create(createElement(SplitScreen, { navigation: mockNavigation, route: { params } })); });
+const render = async (params: object = {}) => {
+  await act(async () => { renderer = create(createElement(SplitScreen, { navigation: mockNavigation, route: { params } })); });
+  if(!('shared' in params)){
+    const category=renderer!.root.findAllByType(Picker).find(p=>p.props.label==='Category')!;
+    expect(category.props.value).toBeUndefined();
+    await act(async()=>category.props.setValue(food));
+  }
+};
 const field = (label: string) => renderer!.root.findAllByType(TextField).find((node) => node.props.label === label)!;
 const checkbox = (label: string) => renderer!.root.findAll((node) => node.props.accessibilityRole === 'checkbox' && node.props.accessibilityLabel === label)[0];
 const radio = (label: string) => renderer!.root.findAll((node) => node.props.accessibilityRole === 'radio' && node.props.accessibilityLabel === `${label} split`)[0];
@@ -85,7 +92,7 @@ test('group selector contains only self and active current members and supports 
   await openParticipants();
   expect(checkbox('You')).toBeTruthy(); expect(checkbox('Ali')).toBeTruthy();
   expect(renderer!.root.findAll((node) => node.props.accessibilityLabel === 'Outsider')).toHaveLength(0);
-  expect(renderer!.root.findAllByType(SecondaryButton).some((node) => node.props.title === 'Add someone else')).toBe(false);
+  expect(renderer!.root.findAllByType(SecondaryButton).some((node) => node.props.title === 'Add new person')).toBe(false);
   expect(outsider).toBeTruthy();
 });
 
@@ -100,7 +107,7 @@ test('group without You defaults to current people only; other-paid bill stays g
   expect(checkbox('Sam').props.accessibilityState.checked).toBe(true);
   await finishParticipants();
   await enter('Total Amount', '100');
-  await act(async () => renderer!.root.findAllByType(Picker).find((node) => node.props.label === 'Payer')!.props.setValue(`PERSON:${ali}`));
+  await act(async()=>picker('payers').props.onChange(['PERSON:'+ali]));
   await press(renderer!.root.findByType(PrimaryButton));
   expect(await listActivity(db)).toEqual([]);
   expect(await repo.listTransactions(db)).toEqual([]);
@@ -113,7 +120,7 @@ test('group without You defaults to current people only; other-paid bill stays g
 });
 
 test('inline new Person remains staged until the complete split commits', async () => {
-  await render(); await enter('Total Amount', '100'); await enter('New person name', 'Sam'); await press(renderer!.root.findAllByType(SecondaryButton).find((node) => node.props.title === 'Add someone else'));
+  await render(); await enter('Total Amount', '100'); await enter('New person name', 'Sam'); await press(renderer!.root.findAllByType(SecondaryButton).find((node) => node.props.title === 'Add new person'));
   expect(await repo.listPeople(db)).toHaveLength(1);
   expect(renderer!.root.findByProps({ accessibilityLabel: 'Selected participant Sam' })).toBeTruthy();
   await press(renderer!.root.findByType(PrimaryButton));
@@ -122,14 +129,14 @@ test('inline new Person remains staged until the complete split commits', async 
 });
 
 test('active duplicate inline name selects the existing identity without inserting', async () => {
-  await render(); await enter('New person name', ' aLI '); await press(renderer!.root.findAllByType(SecondaryButton).find((node) => node.props.title === 'Add someone else'));
+  await render(); await enter('New person name', ' aLI '); await press(renderer!.root.findAllByType(SecondaryButton).find((node) => node.props.title === 'Add new person'));
   expect(renderer!.root.findByProps({ accessibilityLabel: 'Selected participant Ali' })).toBeTruthy();
   expect(await repo.listPeople(db)).toHaveLength(1);
 });
 
 test('archived duplicate warning preserves the typed name and database', async () => {
   await db.runAsync('UPDATE people SET is_archived = 1 WHERE id = ?;', ali); mockData.people = await repo.listPeople(db); mockData.allPeople = await repo.listAllPeople(db);
-  await render(); await enter('New person name', 'ALI'); await press(renderer!.root.findAllByType(SecondaryButton).find((node) => node.props.title === 'Add someone else'));
+  await render(); await enter('New person name', 'ALI'); await press(renderer!.root.findAllByType(SecondaryButton).find((node) => node.props.title === 'Add new person'));
   expect(mockDialog.showDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'Person is archived' }));
   expect(field('New person name').props.value).toBe('ALI');
   expect(await db.getAllAsync('SELECT id FROM people;')).toHaveLength(1);
@@ -224,7 +231,7 @@ test.each(['Equal', 'Exact', 'Percentage', 'Shares'])('%s persists editor intent
 const text = () => renderer!.root.findAllByType(Text).map(node => node.props.children).flat(Infinity).join(' ').replace(/\s+/g, ' ');
 const saveButton = () => renderer!.root.findAllByType(PrimaryButton).find(node => node.props.title === 'Confirm & Save')!;
 const button = (title: string) => renderer!.root.findAllByType(SecondaryButton).find(node => node.props.title === title)!;
-const mode = (title: string) => renderer!.root.findAll(node => node.props.accessibilityRole === 'radio' && node.props.accessibilityLabel === title)[0];
+
 const picker = (kind: 'participants' | 'payers') => renderer!.root.findAllByType(PeopleMultiPicker).find(node => node.props.kind === kind)!;
 let atif: string; let awais: string;
 async function four(params: object = {}) {
@@ -234,7 +241,7 @@ async function four(params: object = {}) {
   await act(async () => picker('participants').props.onChange(['SELF', `PERSON:${ali}`, `PERSON:${atif}`, `PERSON:${awais}`]));
 }
 async function multiple(ids = ['SELF', `PERSON:${atif}`]) {
-  await press(mode('Multiple people'));
+
   await act(async () => picker('payers').props.onChange(ids));
 }
 async function funding(paid: string, other: string) { await enter('You paid', paid); await enter('Atif paid', other); }
@@ -244,18 +251,18 @@ async function reopenLatest() {
 }
 
 test('E01 normal single-payer Equal remains implicit, simple and without advanced fields', async () => {
-  await validCreate(); expect(mode('One person').props.accessibilityState.selected).toBe(true);
+  await validCreate(); expect(picker('payers').props.selected).toHaveLength(1);
   expect(field('You paid')).toBeUndefined(); expect(field('Combined / common cost')).toBeUndefined();
   expect(picker('participants')).toBeTruthy(); expect(saveButton().props.disabled).toBe(false);
 });
 test('E02/E03 multiple reveals contributions; returning to one removes them and uses the full bill safely', async () => {
   await four(); await multiple(); expect(field('You paid')).toBeTruthy(); expect(field('Atif paid')).toBeTruthy();
-  await funding('40', '60'); await press(mode('One person'));
+  await funding('40', '60'); await act(async()=>picker('payers').props.onChange(['SELF']));
   expect(field('You paid')).toBeUndefined(); expect(field('Atif paid')).toBeUndefined();
   expect(text()).toContain('You pay now : Rs. 100 from Cash'); expect(saveButton().props.disabled).toBe(false);
   await press(saveButton()); expect(JSON.parse((await repo.listSplitGroups(db))[0].split_definition!).version).toBe(1);
 });
-test.each([['40', '50', 'Rs. 10 still needs to be assigned.'], ['40', '70', 'Payer contributions exceed the bill by Rs. 10.']])('E04/E05 contributions %s + %s show exact validation', async (self, other, message) => {
+test.each([['40', '50', 'Remaining to assign : Rs. 10'], ['40', '70', 'Overpaid : Rs. 10']])('E04/E05 contributions %s + %s show exact validation', async (self, other, message) => {
   await four(); await multiple(); await funding(self, other); expect(text()).toContain(message); expect(saveButton().props.disabled).toBe(true);
 });
 test('E06 exact contributions enable Save and persist contribution-based account/spending effects', async () => {
@@ -366,7 +373,7 @@ test('E27-E30 shared detail shows all contributions/final shares/third-party rou
 });
 test('E31 editor reopens exact payer mode and contributions; atomic edit changes actual funding', async () => {
   await four(); await multiple(); await funding('40', '60'); await press(saveButton()); await reopenLatest();
-  expect(mode('Multiple people').props.accessibilityState.selected).toBe(true); expect(field('You paid').props.value).toBe('40'); expect(field('Atif paid').props.value).toBe('60');
+  expect(picker('payers').props.selected).toHaveLength(2); expect(field('You paid').props.value).toBe('40'); expect(field('Atif paid').props.value).toBe('60');
   await funding('50', '50'); await press(saveButton()); expect((await repo.listTransactions(db))[0].cash_effect_minor).toBe(-5000); expect(await repo.listSplitGroups(db)).toHaveLength(1);
 });
 test('E32 Exact reopening uses source base/common values rather than final shares', async () => {
@@ -375,7 +382,7 @@ test('E32 Exact reopening uses source base/common values rather than final share
 });
 test('E34 legacy single-payer source retains Exact fallback and a correct atomic edit', async () => {
   const plan = await saveSharedExpensePosting(db, { title: 'Legacy', totalAmountMinor: 10000, categoryId: food, accountId: cash, occurredOn: '2026-09-14', payerIsSelf: true, shares: [{ name: 'You', isSelf: true, shareMinor: 5000 }, { name: 'Ali', personId: ali, isSelf: false, shareMinor: 5000 }] });
-  await render({ shared: await readSharedEvent(db, plan.splitGroup.id) }); expect(mode('One person').props.accessibilityState.selected).toBe(true);
+  await render({ shared: await readSharedEvent(db, plan.splitGroup.id) }); expect(picker('payers').props.selected).toHaveLength(1);
   await enter('You amount', '40'); await enter('Ali amount', '60'); await press(saveButton()); expect((await repo.listTransactions(db))[0].amount_minor).toBe(4000);
 });
 test('E35 rapid Save taps create only one complete multi-payer event', async () => {
@@ -406,6 +413,7 @@ test('E37 all new money inputs use shared formatting/caret and keyboard-safe for
   }
 });
 test('E38 payer picker is searchable/virtualized, uses stable IDs and Cancel/Back is staged', async () => {
+  await repo.savePerson(db,'Fifth');await repo.savePerson(db,'Sixth');
   await four(); await multiple(); await press(button('Select payers'));
   expect(checkbox('You (me)')).toBeTruthy();
   await act(async () => renderer!.root.findAllByType(TextInput).find(node => node.props.accessibilityLabel === 'Search payers')!.props.onChangeText('Atif'));
@@ -429,7 +437,7 @@ test('a group excluding You can still use You as payer without creating personal
   expect(calculateAccountBalance(mockData.accounts[0], [], await repo.listPersonEntries(db))).toBe(-6000);
 });
 test('staged new participant and customized receivable resolve to a real identity in one transaction', async () => {
-  await four(); await multiple(); await funding('60', '40'); await enter('New person name', 'Sam'); await press(button('Add someone else'));
+  await four(); await multiple(); await funding('60', '40'); await enter('New person name', 'Sam'); await press(button('Add new person'));
   await press(button('Customize my settlement')); await enter('Sam owes you', '10'); await enter('Ali owes you', '10'); await enter('Awais owes you', '20');
   expect((await repo.listPeople(db)).some(person => person.name === 'Sam')).toBe(false); await press(saveButton());
   const sam = (await repo.listPeople(db)).find(person => person.name === 'Sam')!;
@@ -438,7 +446,7 @@ test('staged new participant and customized receivable resolve to a real identit
   expect((await readPersonSnapshot(db, sam.id)).balanceMinor).toBe(1000);
 });
 test('failed multi-payer save rolls back staged people together with all shared children', async () => {
-  await four(); await multiple(); await funding('60', '40'); await enter('New person name', 'Sam'); await press(button('Add someone else'));
+  await four(); await multiple(); await funding('60', '40'); await enter('New person name', 'Sam'); await press(button('Add new person'));
   const run = db.runAsync.bind(db); jest.spyOn(db, 'runAsync').mockImplementation(async (sql, ...params) => { if (sql.includes('INSERT INTO transactions')) throw new Error('UI integration failure'); return run(sql, ...params); });
   await press(saveButton()); expect((await repo.listPeople(db)).some(person => person.name === 'Sam')).toBe(false); expect(await repo.listSplitGroups(db)).toEqual([]); expect(await repo.listPersonEntries(db)).toEqual([]);
   expect(field('You paid').props.value).toBe('60'); expect(mockDialog.showDialog).toHaveBeenCalledWith(expect.objectContaining({ message: 'UI integration failure' }));
@@ -474,7 +482,7 @@ async function chooseCollector(id: string) { await act(async () => collectorPick
 test('C01 with several payers a collector can be chosen; everyone settles through them and only your line with them is saved', async () => {
   await four(); expect(collectorPicker()).toBeUndefined();
   await multiple(); await funding('60', '40');
-  expect(collectorPicker()!.props.rows.map((row: string[]) => row[1])).toEqual(['No collector', 'You', 'Ali', 'Atif', 'Awais']);
+  expect(collectorPicker()!.props.rows.map((row: string[]) => row[1])).toEqual(['No collector', 'You', 'Atif', 'Ali', 'Awais']);
   expect(button('Customize my settlement')).toBeTruthy();
   await chooseCollector(`PERSON:${ali}`);
   expect(button('Customize my settlement')).toBeUndefined();
@@ -511,10 +519,37 @@ test('C04 a new bill in a group that has a collector starts with it, even with o
   mockData.groups = await repo.listGroups(db); mockData.groupMembers = await repo.listGroupMembers(db, groupId); mockData.people = await repo.listPeople(db); mockData.allPeople = await repo.listAllPeople(db);
   await render({ groupId, collector: `PERSON:${atif}` }); await enter('Total Amount', '90');
   await act(async () => picker('participants').props.onChange(['SELF', `PERSON:${ali}`, `PERSON:${atif}`]));
-  expect(mode('One person').props.accessibilityState.selected).toBe(true);
+  expect(picker('payers').props.selected).toHaveLength(1);
   expect(collectorPicker()!.props.value).toBe(`PERSON:${atif}`);
   expect(text()).toContain('Ali pays Atif — Rs. 30'); expect(text()).toContain('Atif pays You — Rs. 60');
   await press(saveButton());
   expect(JSON.parse((await repo.listSplitGroups(db))[0].split_definition!).collector).toBe(`PERSON:${atif}`);
   expect((await repo.listPersonEntries(db)).map(entry => [entry.person_id, entry.amount_minor])).toEqual([[atif, 6000]]);
+});
+
+test('a blank payer keeps the running total visible without permitting submission',async()=>{
+  await four(); await multiple(); await enter('Total Amount','1000'); await enter('You paid','400');
+  expect(text()).toContain('Total paid: Rs. 400');
+  expect(text()).toContain('Remaining to assign : Rs. 600');
+  expect(saveButton().props.disabled).toBe(true);
+});
+test('cancelling another collector closes the temporary picker without changing the collector',async()=>{
+  await repo.savePerson(db,'Sam'); await four(); await multiple(); await chooseCollector('MORE');
+  const extra=renderer!.root.findAllByType(Picker).find(p=>p.props.autoOpen)!;
+  expect(extra.props.rows.map((r:string[])=>r[1])).toEqual(['Sam']);
+  await act(async()=>extra.props.onClose());
+  expect(renderer!.root.findAllByType(Picker).some(p=>p.props.autoOpen)).toBe(false);
+  expect(collectorPicker()!.props.value).toBe('');
+});
+
+test('newly added payer resolves to the same saved person as their share',async()=>{
+  await render();await enter('Total Amount','100');await enter('New person name','Sam');await press(button('Add new person'));
+  const staged=picker('payers').props.rows.find((p:{name:string})=>p.name==='Sam').id;
+  await multiple(['SELF',staged]);await enter('You paid','40');await enter('Sam paid','60');
+  await press(saveButton());
+  const person=(await repo.listPeople(db)).find(p=>p.name==='Sam')!;
+  expect(person).toBeDefined();
+  const shared=(await repo.listSplitGroups(db))[0];
+  expect(JSON.parse(shared.split_definition!).payers.map((p:{identity:string})=>p.identity)).toContain('PERSON:'+person.id);
+  expect((await repo.listSplitParticipants(db,shared.id)).some(p=>p.person_id===person.id)).toBe(true);
 });

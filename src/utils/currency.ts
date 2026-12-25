@@ -1,10 +1,10 @@
 export const currencyRows = [
-  ['PKR', 'PKR - Pakistani Rupee'],
-  ['USD', 'USD - US Dollar'],
+  ['AED', 'AED - UAE Dirham'],
   ['EUR', 'EUR - Euro'],
   ['GBP', 'GBP - British Pound'],
-  ['AED', 'AED - UAE Dirham'],
+  ['PKR', 'PKR - Pakistani Rupee'],
   ['SAR', 'SAR - Saudi Riyal'],
+  ['USD', 'USD - US Dollar'],
 ];
 
 export function defaultCurrency(): string {

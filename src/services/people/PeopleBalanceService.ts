@@ -3,6 +3,12 @@ import { formatMoney } from '../../utils/money';
 
 export type VisiblePeopleAction = 'GIVE' | 'BORROW';
 
+export function settlementSummary(receiving: boolean, due: number, cash: number, currency?: string) {
+  const verb = receiving ? 'Received' : 'Gave';
+  const difference = formatMoney(Math.abs(cash - due), currency);
+  return `${verb} ${cash > due ? 'extra' : 'less'} by ${difference}. Cleared ${formatMoney(due, currency)}. Account ${receiving ? '+' : '-'} ${formatMoney(cash, currency)}.`;
+}
+
 export function peopleActionLabel(balanceMinor: number, action: VisiblePeopleAction): string {
   return action === 'GIVE' ? 'Give' : 'Receive';
 }

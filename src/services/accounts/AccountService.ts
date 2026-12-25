@@ -36,6 +36,7 @@ export function defaultAccountId(
   settings?: Pick<Settings, 'default_account_id'> | null,
 ): string | undefined {
   const saved = settings?.default_account_id;
+  if (saved === 'ASK') return undefined;
   if (saved && accounts.some((account) => account.id === saved)) return saved;
   return (accounts.find((account) => account.type === 'CASH') ?? accounts[0])?.id;
 }
@@ -120,6 +121,7 @@ export async function renameAccount(
   expectedUpdatedAt: string,
   name: string,
   currency?: string,
+  type?: AccountType,
 ): Promise<void> {
   const cleanName = name.trim();
   if (!cleanName) throw new Error('Enter an account name.');
@@ -128,6 +130,10 @@ export async function renameAccount(
     if (account.is_archived) throw new Error('Archived accounts cannot be edited.');
     if (account.updated_at !== expectedUpdatedAt)
       throw new Error('Account changed. Reopen it before editing.');
+    if(type && type!==account.type) {
+      if(id==='account_cash_default'||!['BANK','CASH','OTHER'].includes(type))throw Error('This account type is protected.');
+      await txn.runAsync('UPDATE accounts SET type=? WHERE id=?',type,id);
+    }
     const nextCurrency = currency ?? account.currency;
     if (!currencyRows.some(([code]) => code === nextCurrency)) throw new Error('Choose a valid currency.');
     if (nextCurrency !== account.currency && await accountHasRecords(txn, id))
@@ -172,6 +178,13 @@ export async function adjustAccountBalance(
       throw new Error('Balance is outside the supported range.');
     if (adjustmentMinor === 0)
       throw new Error('The actual balance already matches this account.');
+    await recordAdjustment(txn,id,adjustmentMinor,reason);
+    result = { previousBalanceMinor, adjustmentMinor, actualBalanceMinor };
+  });
+  return result;
+}
+
+async function recordAdjustment(txn:AppDb,id:string,adjustmentMinor:number,reason:string){
     const timestamp = nowIso();
     await txn.runAsync(
       'INSERT INTO transactions (id, type, amount_minor, account_id, destination_account_id, category_id, title, note, occurred_on, source, group_id, financial_event_id, created_at, updated_at, sync_status) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, NULL, NULL, ?, ?, ?);',
@@ -187,15 +200,13 @@ export async function adjustAccountBalance(
       timestamp,
       'LOCAL',
     );
-    result = { previousBalanceMinor, adjustmentMinor, actualBalanceMinor };
-  });
-  return result;
-}
 
+}
 export async function archiveAccount(
   db: AppDb,
   id: string,
   expectedUpdatedAt: string,
+  removal?: {expectedBalance:number;keepEntry?:boolean},
 ): Promise<void> {
   await db.withExclusiveTransactionAsync(async (txn) => {
     const account = await readExistingAccount(txn, id);
@@ -213,12 +224,23 @@ export async function archiveAccount(
       ),
     ]);
     const balanceMinor = calculateAccountBalance(account, transactions, entries);
-    if (balanceMinor !== 0)
+    if(removal){
+      if(id==='account_cash_default')throw Error('The original Cash account is protected.');
+      if(balanceMinor!==removal.expectedBalance || !Number.isSafeInteger(balanceMinor))throw Error('Balance changed. Reopen this account first.');
+      if(await txn.getFirstAsync('SELECT 1 FROM goals WHERE linked_account_id=? AND deleted_at IS NULL AND is_archived=0 LIMIT 1',id))throw Error('Unlink this account from its savings goal first.');
+    }
+    if (!removal && balanceMinor !== 0)
       throw new AccountArchiveError('Move the money or adjust the balance before archiving.', balanceMinor);
     if ((activeCount?.count ?? 0) <= 1)
       throw new AccountArchiveError('Keep at least one active account. Default Cash cannot be archived when it is the only active account.');
     if (schedule)
       throw new AccountArchiveError('This account is used by an active planned payment or subscription. Reassign it before archiving.');
+    if(removal && balanceMinor)await recordAdjustment(txn,id,-balanceMinor,'Account closed');
+    await txn.runAsync("UPDATE app_settings SET value='ASK' WHERE key='default_account_id' AND value=?",id);
+    if(removal && !removal.keepEntry && !await accountHasRecords(txn,id)){
+      await txn.runAsync('DELETE FROM accounts WHERE id=?',id);
+      return;
+    }
     await txn.runAsync(
       'UPDATE accounts SET is_archived = 1, updated_at = ?, sync_status = ? WHERE id = ?;',
       new Date(Math.max(Date.now(), Date.parse(expectedUpdatedAt) + 1)).toISOString(),

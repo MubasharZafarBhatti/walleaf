@@ -1,7 +1,9 @@
 import { act, createElement } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
 import { FlatList, Text } from 'react-native';
-import { EmptyState, ListRow, TextField } from '../components/common';
+import { AdjustmentHistoryScreen } from '../navigation/AdjustmentHistoryScreen';
+import { adjustmentTotals, settlementAdjustments } from '../services/insights/SettlementAdjustments';
+import { EmptyState, ListRow, SecondaryButton, TextField } from '../components/common';
 import { BarChart, compactAmount, DonutChart } from '../components/Charts';
 import { Picker } from '../components/forms';
 import { InsightsScreen } from '../navigation/InsightsScreen';
@@ -48,6 +50,94 @@ async function renderScreen() {
 function textContent() {
   return renderer!.root.findAllByType(Text).map((node) => node.props.children).flat(Infinity).filter((value) => typeof value === 'string').join(' ');
 }
+
+function payment(id: string, type: PersonEntry['type'], amount: number, cash: number | null, date = '2026-09-10'): PersonEntry {
+  return { ...record, id, type, title: 'Settlement', person_id: 'sam', account_id: 'cash', amount_minor: amount,
+    settlement_cash_minor: cash, occurred_on: date, split_group_id: null, financial_event_id: null };
+}
+
+test('four signed adjustments include only explicit payments and leave original rows intact', () => {
+  const rows = [
+    payment('a', 'RECEIVED_BACK', 64250, 64000),
+    payment('b', 'PAID_BACK', 25700, 26000),
+    payment('c', 'BORROWED_FROM', 49800, 50000),
+    payment('d', 'GIVEN', 30300, 30000),
+    payment('partial', 'GIVEN', 20000, null),
+    { ...payment('old', 'RECEIVED_BACK', 5000, null), settlement_cash_minor: undefined },
+    { ...payment('deleted', 'GIVEN', 500, 600), deleted_at: '2026-09-11' },
+    { ...payment('share', 'GIVEN', 500, 600), split_group_id: 'bill' },
+  ];
+  const before = JSON.stringify(rows);
+  const adjustments = settlementAdjustments(rows);
+  expect(adjustments).toHaveLength(4);
+  expect(adjustmentTotals(adjustments)).toEqual({ net: -50, totals: {
+    'Received less': -250, 'Gave extra': -300, 'Received extra': 200, 'Gave less': 300,
+  } });
+  expect(JSON.stringify(rows)).toBe(before);
+});
+
+test('Insights scopes adjustments by date and links to all periods in this currency', async () => {
+  mockData.entries = [payment('a', 'RECEIVED_BACK', 64250, 64000), payment('b', 'GIVEN', 500, 600, '2025-12-31')];
+  await renderScreen();
+  expect(textContent()).toContain('1 adjusted settlement');
+  expect(textContent()).toContain('Net loss');
+  const open = renderer!.root.findAllByType(SecondaryButton).find(n => n.props.title === 'View All Adjustments')!;
+  await act(async () => open.props.onPress());
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('AdjustmentHistory', { currency: 'PKR' });
+});
+
+test('history separates currencies and retains archived account labels', async () => {
+  const data = {
+    ...mockData,
+    entries: [payment('a', 'RECEIVED_BACK', 64250, 64000),
+      { ...payment('b', 'PAID_BACK', 25700, 26000), account_id: 'usd' }],
+    accountCurrency: new Map([['cash', 'PKR'], ['usd', 'USD']]),
+    accountNames: new Map([['cash', 'Cash'], ['usd', 'Old dollars']]),
+  };
+  const original = { ...mockData };
+  Object.assign(mockData, data);
+  try {
+    await act(async () => { renderer = create(createElement(AdjustmentHistoryScreen, { navigation: mockNavigation, route: { params: { currency: 'USD' } } })); });
+    const list = renderer!.root.findByType(FlatList);
+    expect(list.props.data.map((row: { change: number }) => row.change)).toEqual([-300]);
+    expect(list.props.renderItem({ item: list.props.data[0] }).props.subtitle).toContain('Old dollars');
+  } finally {
+    Object.assign(mockData, original);
+    Reflect.deleteProperty(mockData, 'accountCurrency');
+    Reflect.deleteProperty(mockData, 'accountNames');
+  }
+});
+
+test('history combines person, account, year, month and kind, resets, and opens the original entry', async () => {
+  mockData.entries = [payment('a', 'RECEIVED_BACK', 64250, 64000),
+    { ...payment('b', 'GIVEN', 500, 600), person_id: 'joe' },
+    { ...payment('c', 'GIVEN', 500, 600), account_id: 'bank' },
+    payment('d', 'PAID_BACK', 25700, 26000, '2026-10-01'),
+    payment('e', 'GIVEN', 100, 200, '2025-12-31')];
+  await act(async () => { renderer = create(createElement(AdjustmentHistoryScreen, { navigation: mockNavigation, route: { params: { currency: 'PKR' } } })); });
+  const pick = (name: string, value: string) => act(async () => {
+    renderer!.root.findAllByType(Picker).find(n => n.props.label === name)!.props.setValue(value);
+  });
+  const press = (title: string) => act(async () => {
+    renderer!.root.findAllByType(SecondaryButton).find(n => n.props.title === title)!.props.onPress();
+  });
+  const list = () => renderer!.root.findByType(FlatList);
+  await pick('Month or year', '2026');
+  expect(list().props.data).toHaveLength(4);
+  await pick('Month or year', '2026-09');
+  await press('More filters');
+  await pick('Person', 'sam');
+  expect(list().props.data).toHaveLength(2);
+  await pick('Account', 'cash');
+  expect(list().props.data).toHaveLength(1);
+  await pick('Adjustment type', 'Gave less');
+  expect(list().props.data).toHaveLength(0);
+  await pick('Adjustment type', 'Received less');
+  await act(async () => list().props.renderItem({ item: list().props.data[0] }).props.onPress());
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('ActivityDetail', { kind: 'person', sourceId: 'a' });
+  await press('Clear filters');
+  expect(list().props.data).toHaveLength(5);
+});
 
 test('renders separate personal result, cash movement, People and net-position labels', async () => {
   await renderScreen();

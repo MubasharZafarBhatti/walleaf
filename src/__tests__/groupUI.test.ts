@@ -178,7 +178,7 @@ test('group detail shows payer/shares, ambiguity routes to reconciliation, archi
   expect(text()).toContain('Hotel');
   await act(async () => secondary('Review money with Ali').props.onPress());
   expect(mockNavigation.navigate).toHaveBeenCalledWith('GroupReconcile', { groupId, personId, currency: 'PKR' });
-  await act(async () => secondary('Archive Group').props.onPress());
+  await act(async () => secondary('Remove from Groups').props.onPress());
   expect(mockDialog.confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('open or unreconciled amounts') }));
   expect((await readGroupSnapshot(db, groupId)).group.is_archived).toBe(1);
   expect(renderer!.root.findAllByType(PrimaryButton).some((node) => node.props.title === 'Add Group Expense')).toBe(false);
@@ -257,6 +257,16 @@ test('explicit unrelated intent resolves a manual loan without guessing or creat
   const row = renderer!.root.findAllByType(ListRow).find((node) => node.props.subtitle?.includes('Marked unrelated'))!;
   await act(async () => row.props.onPress());
   expect((await readGroupSnapshot(db, groupId)).ambiguous).toBe(true);
+});
+
+test('a smaller receipt can clear the whole group balance', async () => {
+  await render(GroupSettleScreen);
+  await act(async () => field('Amount being settled').props.onChangeText('9'));
+  await act(async () => secondary('Settle in full and adjust difference').props.onPress());
+  await act(async () => primary('Record Settlement').props.onPress());
+  const group = await readGroupSnapshot(db, groupId);
+  expect(group.balanceMinor).toBe(0);
+  expect(group.history[0]).toMatchObject({ settlement_cash_minor: 900, allocated_minor: 1000 });
 });
 
 test('settlement prefills full direction, permits partial, and locks duplicate submits while confirmation is pending', async () => {

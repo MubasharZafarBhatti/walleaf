@@ -1,3 +1,7 @@
+import { MotionView } from "../Motion";
+import { AdaptiveText as Text } from '../AdaptiveText';
+import { themedStyles , colors, radius, spacing, typography } from '../../theme';
+import { motionAllowed } from '../../features/device';
 import {
   createContext,
   useContext,
@@ -7,8 +11,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { colors, radius, spacing, typography } from '../../theme';
+import { Modal, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export type AppDialogAction = {
@@ -50,7 +53,7 @@ export function AppDialogProvider({ children }: { children: ReactNode }) {
   const { width, height, fontScale } = useWindowDimensions();
   useEffect(() => {
     if (!banner) return;
-    const timer = setTimeout(() => setBanner(null), 3500);
+    const timer = setTimeout(() => setBanner(null), 2200);
     return () => clearTimeout(timer);
   }, [banner]);
   useEffect(() => () => current.current?.onCancel?.(), []);
@@ -97,27 +100,29 @@ export function AppDialogProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  function cancelDialog() {
+    const pending = current.current;
+    current.current = null;
+    setDialog(null);
+    pending?.onCancel?.();
+  }
   return (
     <DialogContext.Provider value={value}>
       {children}
       {banner ? (
-        <View pointerEvents="none" style={[styles.banner, { top: insets.top + spacing.sm }]}>
-          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.bannerText}>{banner.message}</Text>
-        </View>
+        <MotionView enter trigger={banner} effect="rise" pointerEvents="none" style={[styles.banner, { bottom: insets.bottom + 72 }]}>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.bannerText}>✓ {banner.message}</Text>
+        </MotionView>
       ) : null}
       <Modal
         transparent
         visible={!!dialog}
-        animationType="fade"
-        onRequestClose={() => {
-          const pending = current.current;
-          current.current = null;
-          setDialog(null);
-          pending?.onCancel?.();
-        }}
+        animationType={!motionAllowed() ? 'none' : 'fade'}
+        onRequestClose={cancelDialog}
       >
         <View style={[styles.overlay, { paddingTop: spacing.xl + insets.top, paddingBottom: spacing.xl + insets.bottom, paddingLeft: spacing.xl + insets.left, paddingRight: spacing.xl + insets.right }]}>
-          <View testID="sage-dialog-card" style={[styles.card, { maxHeight: availableHeight }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Dismiss dialog" style={StyleSheet.absoluteFill} onPress={cancelDialog} />
+          <MotionView trigger={dialogEpoch} effect="pop" testID="sage-dialog-card" style={[styles.card, { maxHeight: availableHeight }]}>
             <ScrollView key={dialogEpoch} testID="sage-dialog-content" style={styles.content} contentContainerStyle={styles.contentPadding} keyboardShouldPersistTaps="handled" horizontal={false} showsVerticalScrollIndicator>
               <Text style={styles.title}>{dialog?.title}</Text>
               {dialog?.message ? (
@@ -153,7 +158,7 @@ export function AppDialogProvider({ children }: { children: ReactNode }) {
                 ))}
               </View>
             </ScrollView>
-          </View>
+          </MotionView>
         </View>
       </Modal>
     </DialogContext.Provider>
@@ -166,7 +171,7 @@ export function useAppDialog() {
   return value;
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   banner: {
     position: 'absolute', left: spacing.lg, right: spacing.lg,
     backgroundColor: colors.primary, borderRadius: radius.md,
@@ -254,4 +259,4 @@ const styles = StyleSheet.create({
   warningActionText: {
     color: colors.warning,
   },
-});
+}));

@@ -1,6 +1,8 @@
 import { act, createElement } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
-import { FlatList, Keyboard, Text, TextInput } from 'react-native';
+import { runningBalances } from '../features/History';
+import { colors } from '../theme';
+import { FlatList, Keyboard, Text, TextInput, StyleSheet } from 'react-native';
 import { PersonCapsule, PersonSummary } from '../components/PersonSummary';
 import { Picker } from '../components/forms';
 import { ListRow, PrimaryButton, SecondaryButton, TextField } from '../components/common';
@@ -12,6 +14,14 @@ const mockDialog = { confirm: jest.fn(), showDialog: jest.fn(), showSuccess: jes
 const mockConfirmOutflow = jest.fn();
 const person = { id: 'ali', name: 'Ali', note: 'Class friend', is_archived: 0, balance_minor: 300000, created_at: '2026-09-01', updated_at: '2026-09-12T00:00:00.000Z', deleted_at: null, sync_status: 'LOCAL' } as const;
 const entry = { id: 'entry', person_id: 'ali', type: 'GIVEN', amount_minor: 300000, account_id: 'cash', title: 'Loan', occurred_on: '2026-09-12', split_group_id: null, financial_event_id: null, created_at: '2026-09-12', updated_at: '2026-09-12', deleted_at: null, sync_status: 'LOCAL' } as const;
+test('running balances use the amount cleared and keep currencies separate', () => {
+  const values = runningBalances([
+    {...entry, id:'returned', type:'RECEIVED_BACK', amount_minor:64250, settlement_cash_minor:64000},
+    {...entry, id:'usd', account_id:'bank', amount_minor:111},
+    {...entry, amount_minor:64250}
+  ], new Map([['bank','USD']]), 'PKR');
+  expect([...values]).toEqual([['entry',64250],['usd',111],['returned',0]]);
+});
 const account = { id: 'cash', name: 'Cash', type: 'CASH', currency: 'PKR', opening_balance_minor: 0, is_archived: 0, created_at: '2026-09-01', updated_at: '2026-09-01', deleted_at: null, sync_status: 'LOCAL' } as const;
 const mockRepo = { savePerson: jest.fn() };
 const mockData = { db: {}, repo: mockRepo, transactions: [], people: [{ ...person }] as any[], allPeople: [{ ...person }] as any[], entries: [{ ...entry }] as any[], accounts: [{ ...account }] as any[], settings: { currency: 'PKR', week_start: 'MONDAY' }, refresh: jest.fn() };
@@ -71,7 +81,7 @@ test('Person Detail shows friendly relationship, lifecycle actions, note and his
   expect(renderer!.root.findAllByType(ListRow).find((node) => node.props.title === 'Loan')).toBeTruthy();
   expect(renderer!.root.findAllByType(PrimaryButton).find((node) => node.props.title === 'Settle')).toBeTruthy();
   expect(['Give', 'Receive'].every((title) => secondary(title))).toBe(true);
-  for (const label of ['Edit Person', 'Archive Person']) expect(renderer!.root.findAllByProps({ accessibilityLabel: label })[0].props.accessibilityRole).toBe('button');
+  for (const label of ['Edit Person', 'Remove from People']) expect(renderer!.root.findAllByProps({ accessibilityLabel: label })[0].props.accessibilityRole).toBe('button');
 });
 
 test.each([0, 1, 20])('settled Person with %i history rows can collapse and keeps actions independent', async (rows) => {
@@ -135,6 +145,11 @@ test('slow-release midpoint snaps through actual scroll and capsule expansion pr
     expect(scrollTo).toHaveBeenLastCalledWith({ offset: distance, animated: true });
     await act(async () => list().props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: distance } } }));
     expect(capsule().props.collapsed).toBe(true);
+    const backdrop = renderer!.root.findAllByProps({ testID: 'person-summary-backdrop' })[0];
+    const mask = StyleSheet.flatten(backdrop.props.style);
+    expect(mask.backgroundColor).toBe(colors.background);
+    expect(mask.borderRadius).toBeUndefined();
+    expect(mask.height).toBeGreaterThanOrEqual(220 - distance - 12);
     await act(async () => capsule().props.onExpand());
     expect(scrollTo).toHaveBeenLastCalledWith({ offset: 0, animated: true });
     await act(async () => list().props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 0 } } }));
@@ -147,9 +162,10 @@ test('slow-release midpoint snaps through actual scroll and capsule expansion pr
 
 test('Accounts placeholders are generic and its current balance uses canonical formatting', async () => {
   await render(AccountsScreen);
+  await act(async()=>renderer!.root.findAllByType(PrimaryButton).find(x=>x.props.title==='+ Add account')!.props.onPress());
   expect(field('Account name').props.placeholder).toBe('Enter Bank Name');
-  await act(async () => renderer!.root.findAllByType(Picker).find((n) => n.props.label === 'Account type')!.props.setValue('EWALLET'));
-  expect(field('Account name').props.placeholder).toBe('Enter Wallet Name');
+  await act(async () => renderer!.root.findAllByType(Picker).find((n) => n.props.label === 'Account type')!.props.setValue('OTHER'));
+  expect(field('Account name').props.placeholder).toBe('Account name');
   const input = () => renderer!.root.findAllByType(TextInput).find((n) => n.props.accessibilityLabel === 'Current balance')!;
   await act(async () => input().props.onChangeText('170000'));
   expect(input().props.value).toBe('170,000');
@@ -170,7 +186,7 @@ test.each([
 
 test('nonzero archive explains the remaining balance without calling the service', async () => {
   await render(PersonDetailScreen);
-  await act(async () => renderer!.root.findAllByProps({ accessibilityLabel: 'Archive Person' })[0].props.onPress());
+  await act(async () => renderer!.root.findAllByProps({ accessibilityLabel: 'Remove from People' })[0].props.onPress());
   expect(mockDialog.showDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'Settle balance first', message: expect.stringContaining('They still owe you Rs. 3,000') }));
   expect(archivePerson).not.toHaveBeenCalled();
 });
@@ -184,6 +200,19 @@ test('Edit Person initializes name and note and saves without snapshot refresh o
   await act(async () => renderer!.root.findByType(PrimaryButton).props.onPress());
   expect(renamePerson).toHaveBeenCalledWith(mockData.db, 'ali', person.updated_at, 'Ali Khan', 'University friend');
   expect(mockNavigation.goBack).toHaveBeenCalled();
+});
+
+test('paying 260 clears 257 only after confirming the adjustment', async () => {
+  mockData.people = [{ ...person, balance_minor: -25700 }];
+  await render(PersonEntryFormScreen, { personId: 'ali', action: 'GIVE', settlement: true, amountMinor: 25700, expectedBalanceMinor: -25700 });
+  await act(async () => field('Amount').props.onChangeText('260'));
+  await act(async () => secondary('Settle in full and adjust difference').props.onPress());
+  mockDialog.confirm.mockResolvedValueOnce(false);
+  await act(async () => renderer!.root.findByType(PrimaryButton).props.onPress());
+  expect(recordPeopleAction).not.toHaveBeenCalled();
+  await act(async () => renderer!.root.findByType(PrimaryButton).props.onPress());
+  expect(mockConfirmOutflow).toHaveBeenCalledWith('cash', 26000);
+  expect(recordPeopleAction).toHaveBeenCalledWith(mockData.db, expect.objectContaining({ amountMinor: 25700, settlementCashMinor: 26000 }));
 });
 
 test('partial settlement keeps editable prefill and uses the safe People action with outflow warning', async () => {

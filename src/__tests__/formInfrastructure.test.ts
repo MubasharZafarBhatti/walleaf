@@ -2,8 +2,8 @@ import { act, createElement } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
 import { FlatList, Keyboard, Modal, ScrollView, TextInput } from 'react-native';
 import { KeyboardSafeScrollView, focusScrollDelta } from '../components/KeyboardSafeScrollView';
-import { TextField } from '../components/common';
-import { Picker } from '../components/forms';
+import { TextField, PrimaryButton } from '../components/common';
+import { Picker, SelectField } from '../components/forms';
 import { changedName, validMoneyInput } from '../utils/formValidation';
 
 const mockDialog = { showDialog: jest.fn() };
@@ -100,12 +100,53 @@ test('large choices use bounded searchable stable-ID selection; Android Back doe
   await act(async () => view.unmount());
 });
 
-test('small choices keep the compact Sage dialog and return IDs', async () => {
+test('small choices show the selected row, dismiss outside and return IDs', async () => {
   const select = jest.fn();
   let view!: ReactTestRenderer;
   await act(async () => { view = create(createElement(Picker, { label: 'Account', rows: [['cash-id', 'Cash']], value: 'cash-id', setValue: select })); });
   await act(async () => view.root.findAll((node) => node.props.accessibilityLabel === 'Choose Account' && !!node.props.onPress)[0].props.onPress());
-  mockDialog.showDialog.mock.calls.at(-1)![0].actions[0].onPress();
+  const row = () => view.root.findByType(FlatList).props.renderItem({ item: ['cash-id', 'Cash'] });
+  expect(row().props.accessibilityState.checked).toBe(true);
+  await act(async () => view.root.findAllByProps({ accessibilityLabel: 'Close Account picker' })[0].props.onPress());
+  expect(select).not.toHaveBeenCalled();
+  await act(async () => view.root.findAllByProps({ accessibilityLabel: 'Choose Account' })[0].props.onPress());
+  await act(async () => row().props.onPress());
   expect(select).toHaveBeenCalledWith('cash-id');
   await act(async () => view.unmount());
+});
+
+test('multi-select Home shortcuts discard drafts on outside taps and save explicit selections', async () => {
+  const select = jest.fn();
+  let view!: ReactTestRenderer;
+  const rows = [['Accounts','Accounts'],['Insights','Insights']];
+  await act(async () => { view = create(createElement(SelectField, { label: 'Home shortcuts', rows, multiple: ['Accounts'], onSelect: select })); });
+  const press = (accessibilityLabel: string) => act(async () => view.root.findAllByProps({accessibilityLabel})[0].props.onPress());
+  const row = (i:number) => view.root.findByType(FlatList).props.renderItem({item:rows[i]});
+  await press('Choose Home shortcuts');
+  expect(row(0).props.accessibilityState.checked).toBe(true);
+  await act(async () => row(1).props.onPress());
+  await press('Close Home shortcuts picker');
+  expect(select).not.toHaveBeenCalled();
+  await press('Choose Home shortcuts');
+  expect(row(1).props.accessibilityState.checked).toBe(false);
+  await act(async () => row(1).props.onPress());
+  await act(async () => view.root.findByType(PrimaryButton).props.onPress());
+  expect(select).toHaveBeenCalledWith('Accounts,Insights');
+  await act(async () => view.unmount());
+});
+
+test('Home selector stops at three and Nothing is exclusive',async()=>{
+  const rows=['recent','limits','safe','today','none'].map(id=>[id,id]);
+  let view!: ReactTestRenderer;
+  const onSelect=jest.fn();
+  await act(async()=>{view=create(createElement(SelectField,{label:'Home panels',rows,multiple:['recent','limits'],maxChoices:3,exclusive:'none',onSelect}));});
+  await act(async()=>view.root.findAllByProps({accessibilityLabel:'Choose Home panels'})[0].props.onPress());
+  const row=(i:number)=>view.root.findByType(FlatList).props.renderItem({item:rows[i]});
+  await act(async()=>row(2).props.onPress());
+  expect(row(3).props.disabled).toBe(true);
+  await act(async()=>row(4).props.onPress());
+  expect(row(0).props.accessibilityState.checked).toBe(false);
+  await act(async()=>view.root.findByType(PrimaryButton).props.onPress());
+  expect(onSelect).toHaveBeenCalledWith('none');
+  await act(async()=>view.unmount());
 });

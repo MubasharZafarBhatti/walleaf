@@ -126,6 +126,8 @@ export async function restorePerson(db: AppDb, id: string, expectedUpdatedAt: st
 export type RecordPeopleActionInput = {
   personId: string;
   action: VisiblePeopleAction;
+  settlement?: boolean;
+  settlementCashMinor?: number;
   amountMinor: number;
   accountId: string;
   occurredOn?: string;
@@ -146,6 +148,9 @@ export async function recordPeopleAction(db: AppDb, input: RecordPeopleActionInp
 export async function recordPeopleActionInTransaction(txn: AppDb, input: RecordPeopleActionInput) {
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0)
     throw new Error('Enter an amount greater than zero.');
+  const cash = input.settlementCashMinor;
+  if (cash !== undefined && (!Number.isSafeInteger(cash) || cash <= 0 || cash === input.amountMinor))
+    throw new Error('Enter a valid settlement payment.');
   const occurredOn = input.occurredOn ?? todayLocal();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(occurredOn)) throw new Error('Enter a valid date.');
     const person = await readExistingPerson(txn, input.personId);
@@ -157,10 +162,10 @@ export async function recordPeopleActionInTransaction(txn: AppDb, input: RecordP
     if (balanceMinor !== input.expectedBalanceMinor)
       throw new Error('This balance changed. Reopen the person before recording money.');
     const resolved = resolvePeopleAction(balanceMinor, input.action, input.amountMinor);
-    const id = makeId('entry');
+    const id = makeId(input.settlement ? 'settled' : 'entry');
     const timestamp = nowIso();
     await txn.runAsync(
-      'INSERT INTO person_entries (id, person_id, type, amount_minor, account_id, title, note, occurred_on, split_group_id, financial_event_id, created_at, updated_at, sync_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?);',
+      'INSERT INTO person_entries (id, person_id, type, amount_minor, account_id, title, note, occurred_on, split_group_id, financial_event_id, created_at, updated_at, sync_status, settlement_cash_minor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?);',
       id,
       person.id,
       resolved.type,
@@ -172,6 +177,7 @@ export async function recordPeopleActionInTransaction(txn: AppDb, input: RecordP
       timestamp,
       timestamp,
       'LOCAL',
+      cash ?? null,
     );
     return { ...resolved, id };
 }
@@ -183,6 +189,8 @@ export async function recordPeopleActionInTransaction(txn: AppDb, input: RecordP
  */
 export async function personEntryReadOnlyReason(db: AppDb, entry: PersonEntry): Promise<string | null> {
   if (entry.deleted_at) return 'This People record was deleted.';
+  if (entry.settlement_cash_minor != null)
+    return 'This settlement is read-only because the cash payment differs from the balance cleared. To correct it, undo the settlement and record it again.';
   if (entry.split_group_id || entry.financial_event_id || entry.cash_effect_minor != null || entry.type === 'ADJUSTMENT')
     return 'This record belongs to a shared or group bill. Edit or delete it from that bill so every share stays correct.';
   const reconciled = await db.getFirstAsync(

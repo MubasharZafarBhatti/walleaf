@@ -60,6 +60,10 @@ export async function openAppDatabase(): Promise<AppDb> {
   const db = await SQLite.openDatabaseAsync('expense_tracker.db');
   await db.execAsync('PRAGMA foreign_keys = ON;');
   await runMigrations(db);
+  await db.execAsync(`
+    CREATE INDEX IF NOT EXISTS idx_people_history_active ON person_entries(occurred_on DESC, created_at DESC) WHERE deleted_at IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_transactions_history_active ON transactions(occurred_on DESC, created_at DESC) WHERE deleted_at IS NULL;
+  `);
   return db;
 }
 
@@ -253,6 +257,17 @@ async function runMigrations(db: AppDb): Promise<void> {
     await db.withTransactionAsync(async () => {
       await db.execAsync(migration14);
       await db.runAsync('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?);', 14, nowIso());
+    });
+  }
+  if ((row?.version ?? 0) < 15) {
+    await db.withTransactionAsync(async () => {
+      // Allocations use the debt cleared. Account totals use actual cash.
+      await db.execAsync(`ALTER TABLE person_entries ADD COLUMN settlement_cash_minor INTEGER
+        CHECK (settlement_cash_minor IS NULL OR (
+          typeof(settlement_cash_minor) = 'integer' AND settlement_cash_minor BETWEEN 1 AND 9007199254740991
+          AND settlement_cash_minor <> amount_minor AND type <> 'ADJUSTMENT'
+          AND split_group_id IS NULL AND financial_event_id IS NULL));`);
+      await db.runAsync('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?);', 15, nowIso());
     });
   }
 }

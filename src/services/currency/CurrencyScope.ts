@@ -1,6 +1,6 @@
 import type { Account, Budget, Goal, PersonEntry, PlannedPayment, Subscription, Transaction } from '../../types/models';
 import { currencyRows } from '../../utils/currency';
-import { calculatePersonBalance } from '../people/PeopleBalanceService';
+import { personEntryDelta } from '../people/PeopleBalanceService';
 
 // Every record takes the currency of its account and amounts in different
 // currencies are never added together or converted. Totals are worked out one
@@ -79,12 +79,7 @@ export function sumByCurrency<T>(items: readonly T[], currencyOf: (item: T) => s
 
 /** A person's balance in each currency they have records in, main currency first. Zero balances are dropped. */
 export function personBalancesByCurrency(entries: readonly PersonEntry[], currencyOf: ReadonlyMap<string, string>, mainCurrency: string): CurrencyAmount[] {
-  const byCurrency = new Map<string, PersonEntry[]>();
-  for (const entry of entries) {
-    const currency = currencyOf.get(entry.account_id) ?? mainCurrency;
-    byCurrency.set(currency, [...(byCurrency.get(currency) ?? []), entry]);
-  }
-  return orderCurrencies(byCurrency.keys(), mainCurrency)
-    .map((currency) => ({ currency, amountMinor: calculatePersonBalance(byCurrency.get(currency)!) }))
+  return sumByCurrency(entries, (entry) => currencyOf.get(entry.account_id) ?? mainCurrency,
+    (entry) => personEntryDelta(entry.type, entry.amount_minor), mainCurrency)
     .filter((balance) => balance.amountMinor !== 0);
 }

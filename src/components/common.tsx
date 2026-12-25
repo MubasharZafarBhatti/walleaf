@@ -1,3 +1,8 @@
+import { AdaptiveText as Text, useDisplayScale } from './AdaptiveText';
+import { themedStyles , colors, elevation, radius, spacing, tones, typography } from '../theme';
+import { MotionView, useTravel } from "./Motion";
+import { Animated } from "react-native";
+import { motionAllowed } from '../features/device';
 import { Ionicons } from '@expo/vector-icons';
 import { createContext, forwardRef, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -6,7 +11,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   useWindowDimensions,
   View,
@@ -16,8 +20,8 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { colors, elevation, radius, spacing, tones, typography } from '../theme';
 import { LabelWithInfo } from './InfoTip';
+import { ToggleIndicator } from './ToggleIndicator';
 import { PressableScale } from './PressableScale';
 import type { IconName, IconTone } from '../utils/icons';
 import { useAppData } from '../hooks/useAppData';
@@ -153,9 +157,18 @@ export function AppHeader({
   /** Optional extra explanation behind an (i) tip, instead of a paragraph under the title. */
   info?: string;
 }) {
+  const {width}=useWindowDimensions();
+  const fontScale=useDisplayScale();
+  const short=title.length<=24 && fontScale<=1.15 && width>=350;
   return (
     <View style={styles.header}>
-      <LabelWithInfo label={title} info={info} textStyle={styles.title} />
+      {action && !info ? (
+        <Text maxFontSizeMultiplier={1.3} key={width+":"+fontScale+":"+title} style={[styles.title, styles.titleWithActions,short && width<400 && {fontSize:20,lineHeight:26}]} adjustsFontSizeToFit minimumFontScale={0.74} numberOfLines={short?1:2} accessibilityLabel={title}>
+          {title}
+        </Text>
+      ) : (
+        <LabelWithInfo label={title} info={info} textStyle={styles.title} />
+      )}
       {action}
     </View>
   );
@@ -190,22 +203,23 @@ export function PrimaryButton({
   // parent with overflow hidden keeps it inside the rounded corners.
   return (
     <View style={styles.buttonClip}>
-      <Pressable
+      <PressableScale
         accessibilityRole="button"
         accessibilityLabel={saving ? 'Saving...' : title}
         accessibilityState={{ disabled: !!disabled || saving, busy: saving }}
         onPress={onPress}
         disabled={disabled || saving}
-        android_ripple={{ color: '#779786' }}
+        android_ripple={{ color: colors.secondary }}
         style={({ pressed }) => [styles.primaryButton, compact && { paddingHorizontal: spacing.sm }, (disabled || saving) && styles.disabled, pressed && { opacity: 0.8 }]}
       >
         <Text style={styles.primaryButtonText}>{saving ? 'Saving...' : title}</Text>
-      </Pressable>
+      </PressableScale>
     </View>
   );
 }
 
 export function SecondaryButton({
+  destructive=false,
   title,
   onPress,
   disabled = false,
@@ -219,25 +233,26 @@ export function SecondaryButton({
   compact?: boolean;
   icon?: IconName;
   accessibilityLabel?: string;
+  destructive?:boolean;
 }) {
   return (
     <View style={styles.buttonClip}>
-      <Pressable
+      <PressableScale
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel ?? title}
         accessibilityState={{ disabled }}
         disabled={disabled}
         onPress={onPress}
-        android_ripple={{ color: '#DDE5DC' }}
-        style={({ pressed }) => [styles.secondaryButton, compact && { paddingHorizontal: icon ? spacing.md : spacing.sm }, disabled && styles.disabled, pressed && { backgroundColor: '#E2EAE4' }]}
+        android_ripple={{ color: tones.pressed }}
+        style={({ pressed }) => [styles.secondaryButton, compact && { paddingHorizontal: icon ? spacing.md : spacing.sm }, disabled && styles.disabled, pressed && { backgroundColor: tones.pressed }]}
       >
         {icon ? (
           <View style={styles.secondaryButtonRow}>
             <Ionicons name={icon} size={18} color={colors.primary} />
-            <Text numberOfLines={1} style={styles.secondaryButtonText}>{title}</Text>
+            <Text numberOfLines={2} style={[styles.secondaryButtonText,{flexShrink:1}]}>{title}</Text>
           </View>
-        ) : <Text style={styles.secondaryButtonText}>{title}</Text>}
-      </Pressable>
+        ) : <Text style={[styles.secondaryButtonText,destructive && {color:colors.negative}]}>{title}</Text>}
+      </PressableScale>
     </View>
   );
 }
@@ -379,7 +394,7 @@ function CalendarDateField({
   /** Text shown while no date is chosen, for a date that may be left empty. */
   optionalDate?: string;
 }) {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const { settings } = useAppData();
   const weekStart = settings?.week_start;
   const weekDays = getWeekdayLabels(weekStart);
@@ -438,7 +453,7 @@ function CalendarDateField({
     );
     calendarScrollRef.current?.scrollTo({
       x: calendarPageWidth * nextIndex,
-      animated: true,
+      animated: motionAllowed(),
     });
     setMonthIndex(nextIndex);
   }
@@ -540,7 +555,7 @@ function CalendarDateField({
         <Modal
           transparent
           visible
-          animationType="fade"
+          animationType={!motionAllowed() ? 'none' : 'fade'}
           onRequestClose={() => setOpen(false)}
         >
           <View style={styles.calendarOverlay}>
@@ -552,7 +567,7 @@ function CalendarDateField({
               style={StyleSheet.absoluteFill}
               onPress={() => setOpen(false)}
             />
-            <View style={styles.calendarCard}>
+            <ScrollView style={[styles.calendarCard,{maxHeight:Math.max(144,height-70)}]} contentContainerStyle={{padding:spacing.lg}} nestedScrollEnabled>
               <View style={styles.calendarHeader}>
                 <Pressable
                   accessibilityRole="button"
@@ -638,7 +653,7 @@ function CalendarDateField({
                   onPress={() => setOpen(false)}
                 />
               </View>
-            </View>
+            </ScrollView>
           </View>
         </Modal>
       ) : null}
@@ -659,21 +674,22 @@ export function EmptyState({
   subtitle?: string;
 }) {
   return (
-    <View accessibilityRole="text" accessibilityLiveRegion="polite" style={styles.empty}>
+    <MotionView enter trigger={title} accessibilityRole="text" accessibilityLiveRegion="polite" style={styles.empty}>
       <Text style={styles.body}>{title}</Text>
       {subtitle ? <Text style={styles.muted}>{subtitle}</Text> : null}
-    </View>
+    </MotionView>
   );
 }
 
 /** `over` turns the fill amber, e.g. when spending has gone past its plan. */
 export function ProgressBar({ value, over = false }: { value: number; over?: boolean }) {
+  const scaleX = useTravel(Math.max(0, Math.min(100, value)) / 100);
   return (
     <View style={styles.progressTrack}>
-      <View
+      <Animated.View
         style={[
           styles.progressFill,
-          { width: `${Math.max(0, Math.min(100, value))}%` },
+          { width: '100%', transformOrigin: 'left center', transform: [{scaleX}] },
           over ? { backgroundColor: colors.warning } : null,
         ]}
       />
@@ -727,6 +743,7 @@ export function ListRow({
   subtitle,
   right,
   onPress,
+  onRepeat,
   preview = false,
   verticalPadding,
   icon,
@@ -734,11 +751,13 @@ export function ListRow({
   iconColor,
   card = false,
   titleLines = 1,
+  checked,
 }: {
   title: string;
   subtitle?: string;
   right?: ReactNode;
   onPress?: () => void;
+  onRepeat?: () => void;
   preview?: boolean;
   verticalPadding?: number;
   icon?: IconName;
@@ -749,51 +768,62 @@ export function ListRow({
   card?: boolean;
   /** Lines the title of a card row may wrap to, for sentences such as "Ali owes Sara". */
   titleLines?: number;
+  checked?: boolean;
 }) {
+  const {width}=useWindowDimensions();
+  const fontScale=useDisplayScale();
+  const isSwitch = checked !== undefined;
+  if (isSwitch) right = <ToggleIndicator checked={checked} disabled={!onPress} />;
+  const stack=!isSwitch && !!right && (fontScale>1.3 || (card && width/fontScale<330));
   if (card) {
     return (
       <PressableScale
         onPress={onPress}
-        accessibilityRole={onPress ? 'button' : undefined}
+        accessibilityRole={isSwitch?'switch':onPress ? 'button' : undefined}
+        onLongPress={onRepeat}
+        accessibilityHint={onRepeat ? 'Hold to repeat this entry' : undefined}
+        accessibilityActions={onRepeat ? [{ name: 'repeat', label: 'Repeat entry' }] : undefined}
+        onAccessibilityAction={onRepeat ? e => { if (e.nativeEvent.actionName === 'repeat') onRepeat(); } : undefined}
         accessibilityLabel={onPress ? title : undefined}
-        accessibilityState={{ disabled: !onPress }}
+        accessibilityState={{ disabled: !onPress, checked }}
         disabled={!onPress}
         android_ripple={{ color: tones.pressed }}
         containerStyle={styles.rowCardOuter}
-        style={[styles.rowCard, preview && { minHeight: verticalPadding !== undefined ? 0 : 56 }, verticalPadding !== undefined && { paddingVertical: verticalPadding }]}
+        style={[styles.rowCard,stack && {flexWrap:'wrap'}, preview && { minHeight: verticalPadding !== undefined ? 0 : 56 }, verticalPadding !== undefined && { paddingVertical: verticalPadding }]}
       >
         {icon ? <RowIcon name={icon} tone={iconTone} color={iconColor} /> : null}
         <View style={styles.rowText}>
-          <Text numberOfLines={titleLines} style={styles.body}>{title}</Text>
+          <Text numberOfLines={isSwitch?undefined:stack?Math.max(2,titleLines):titleLines} style={styles.body}>{title}</Text>
           {subtitle ? <Text numberOfLines={preview ? 1 : 2} style={styles.muted}>{subtitle}</Text> : null}
         </View>
-        {right}
+        {right ? <View style={{maxWidth:stack?'100%':'55%',width:stack?'100%':undefined,alignItems:'flex-end'}}>{right}</View> : null}
       </PressableScale>
     );
   }
   return (
     <Pressable
       onPress={onPress}
-      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityRole={isSwitch?'switch':onPress ? 'button' : undefined}
       accessibilityLabel={onPress ? title : undefined}
-      accessibilityState={{ disabled: !onPress }}
+      accessibilityState={{ disabled: !onPress, checked }}
       disabled={!onPress}
-      style={[styles.row, preview && { minHeight: 48, paddingVertical: verticalPadding ?? spacing.md }]}
+      style={[styles.row, stack && {flexWrap:'wrap'}, preview && { minHeight: 48, paddingVertical: verticalPadding ?? spacing.md }]}
     >
       {icon ? <RowIcon name={icon} tone={iconTone} color={iconColor} /> : null}
       <View style={styles.rowText}>
         <Text numberOfLines={preview ? 1 : undefined} style={styles.body}>{title}</Text>
         {subtitle ? <Text numberOfLines={preview ? 1 : undefined} style={styles.muted}>{subtitle}</Text> : null}
       </View>
-      {right}
+      {right ? <View style={{maxWidth:stack?'100%':'58%',width:stack?'100%':undefined,alignItems:'flex-end'}}>{right}</View> : null}
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: colors.background,
+    width: '100%', maxWidth: 760, alignSelf: 'center',
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
     position: 'relative',
@@ -811,6 +841,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: spacing.sm,
   },
+  // Reserve the controls' full width before measuring a long or scaled title.
+  titleWithActions: { flex: 1, minWidth: 0, marginEnd: spacing.sm },
   title: {
     color: colors.text,
     fontSize: typography.title,
@@ -935,7 +967,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
     backgroundColor: colors.surface,
-    padding: spacing.lg,
+    flexGrow: 0,
     ...elevation.level3,
   },
   calendarHeader: {
@@ -1000,7 +1032,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   calendarDay: {
-    width: 40,
+    width: '98%',
+    maxWidth: 40,
     height: 40,
     borderRadius: 20,
     alignItems: 'center',
@@ -1034,6 +1067,7 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   calendarActions: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     justifyContent: 'flex-end',
     gap: spacing.sm,
@@ -1045,7 +1079,7 @@ const styles = StyleSheet.create({
   },
   progressTrack: {
     height: 8,
-    backgroundColor: '#E4E8DF',
+    backgroundColor: tones.pressed,
     borderRadius: radius.pill,
     overflow: 'hidden',
     marginVertical: spacing.md,
@@ -1096,4 +1130,4 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
-});
+}));

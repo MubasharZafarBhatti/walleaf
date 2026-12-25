@@ -84,7 +84,7 @@ test('migration 9 preserves every domain row and financial read result while upg
   expect((await db.getFirstAsync<{ version: number }>('SELECT MAX(version) version FROM schema_migrations'))?.version).toBe(8);
 
   await openAppDatabase();
-  expect((await db.getFirstAsync<{ version: number }>('SELECT MAX(version) version FROM schema_migrations'))?.version).toBe(14);
+  expect((await db.getFirstAsync<{ version: number }>('SELECT MAX(version) version FROM schema_migrations'))?.version).toBe(15);
   expect(await domainRows()).toEqual(rows);
   expect(await financialResults()).toEqual(results);
   await openAppDatabase();

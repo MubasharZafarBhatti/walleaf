@@ -2,7 +2,7 @@
   "expo": {
     "name": "Walleaf",
     "slug": "expense-tracker-expo",
-    "version": "1.3.0",
+    "version": "2.0.5",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -13,7 +13,7 @@
     "android": {
       "package": "com.mubashar.expensetracker",
       "userInterfaceStyle": "light",
-      "versionCode": 5,
+      "versionCode": 18,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#446A5A",
@@ -49,7 +49,8 @@
           "color": "#446A5A"
         }
       ],
-      "./plugins/withReleaseSigning"
+      "./plugins/withReleaseSigning",
+      "./plugins/withWalleaf"
     ],
     "web": {
       "favicon": "./assets/favicon.png"

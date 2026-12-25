@@ -7,6 +7,7 @@ import type { Backup } from '../services/backup/BackupFormat';
 
 /** Disposable test databases only: reconstruct the exact schema-13 boundary (one currency). */
 export async function removeMigration14ForFixture(db: AppDb) {
+  await db.execAsync('ALTER TABLE person_entries DROP COLUMN settlement_cash_minor; DELETE FROM schema_migrations WHERE version = 15;');
   for (const match of migration14.matchAll(/CREATE TRIGGER (\w+)/g)) await db.execAsync(`DROP TRIGGER IF EXISTS ${match[1]};`);
   await db.execAsync(`DROP INDEX IF EXISTS budgets_month_category_currency_unique;
     ALTER TABLE budgets DROP COLUMN currency;
@@ -24,6 +25,7 @@ export async function removeMigration13ForFixture(db: AppDb) {
 
 /** A backup written before multiple currencies: no plan/goal currency, no amount received. */
 export function stripCurrenciesForFixture(backup: Backup) {
+  for (const row of backup.data.person_entries) delete row.settlement_cash_minor;
   for (const row of [...backup.data.budgets, ...backup.data.goals]) delete row.currency;
   for (const row of backup.data.transactions) delete row.destination_amount_minor;
 }

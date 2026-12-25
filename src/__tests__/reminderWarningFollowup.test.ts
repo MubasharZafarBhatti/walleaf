@@ -61,6 +61,7 @@ async function createForm(subscription = false, income = false) {
   await act(async () => { view = create(createElement(subscription ? AddSubscriptionScreen : AddPlannedPaymentScreen, { navigation: mockNavigation })); });
   await enter('Name', subscription ? 'Follow-up Netflix' : income ? 'Follow-up Salary' : 'Follow-up Internet'); await enter('Amount', '200'); await enter(subscription ? 'Start date' : 'Next Date', '08-11-2026');
   if (income) await act(async () => picker('Type').props.setValue('INCOME'));
+  await act(async()=>picker('Category').props.setValue(picker('Category').props.rows[0][0]));
 }
 async function select(enabled = '1', days = '3') {
   await act(async () => picker('Reminder').props.setValue(enabled));

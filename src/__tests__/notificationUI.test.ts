@@ -1,6 +1,7 @@
 import { act, createElement } from 'react';
 import { Linking } from 'react-native';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
+import { NotificationCentre } from '../features/NotificationCentre';
 import { SettingsScreen } from '../navigation/AppNavigator';
 import { ListRow } from '../components/common';
 import type { ReminderStatus } from '../services/notifications/ReminderStatus';
@@ -59,9 +60,17 @@ beforeEach(() => {
 
 afterEach(async () => { if (renderer) await act(async () => renderer.unmount()); });
 
-async function render() {
+async function renderSettings() {
   await act(async () => { renderer = create(createElement(SettingsScreen, { navigation })); });
   return renderer.root.findAllByType(ListRow).find((row) => row.props.title === 'Notifications')!;
+}
+
+async function render() {
+  const entry = await renderSettings();
+  await act(async () => entry.props.onPress());
+  expect(navigation.navigate).toHaveBeenCalledWith('Notifications');
+  await act(async () => renderer.update(createElement(NotificationCentre, { navigation })));
+  return renderer.root.findAllByType(ListRow).find(row => row.props.title === 'Notifications')!;
 }
 
 test('Settings exposes a user-driven local reminder toggle and granted flow', async () => {
@@ -108,7 +117,7 @@ test('unavailable native support keeps Settings and financial features usable', 
 });
 
 test('Settings keeps local Backup actions and no longer shows a "Coming later" Cloud Backup or build label', async () => {
-  await render();
+  await renderSettings();
   expect(JSON.stringify(renderer.toJSON())).not.toContain('Cloud Backup');
   expect(JSON.stringify(renderer.toJSON())).not.toContain('Build:');
   expect(JSON.stringify(renderer.toJSON())).toContain('Export Backup');

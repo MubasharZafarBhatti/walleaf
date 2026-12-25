@@ -30,7 +30,7 @@ export class BackupService {
 
   private async schema(db: AppDb) {
     const versions = await db.getAllAsync<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version');
-    if (versions.map((v) => v.version).join() !== '1,2,3,4,5,6,7,8,9,10,11,12,13,14') invalid('unsupported current database schema.');
+    if (versions.length !== BACKUP_SCHEMA_VERSION || versions.some((v, i) => v.version !== i + 1)) invalid('unsupported current database schema.');
     const schema = await db.getAllAsync<SchemaRow>("SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name");
     const tables = schema.filter((s) => s.type === 'table').map((s) => s.name).sort();
     if (tables.join() !== [...BACKUP_TABLES, 'schema_migrations'].sort().join()) invalid('current database contains unsupported tables.');
@@ -50,7 +50,7 @@ export class BackupService {
       const filter = table === 'app_settings' ? " WHERE key NOT IN ('local_backup_restored', 'notifications_last_response')" : '';
       data[table] = await db.getAllAsync<BackupRow>(`SELECT * FROM "${table}"${filter} ORDER BY ${order}`);
     }
-    return { app: BACKUP_APP, backupVersion: BACKUP_VERSION, schemaVersion: BACKUP_SCHEMA_VERSION, appVersion: '1.3.0', createdAt, data };
+    return { app: BACKUP_APP, backupVersion: BACKUP_VERSION, schemaVersion: BACKUP_SCHEMA_VERSION, appVersion: '1.6.0', createdAt, data };
   }
 
   private async insert(db: AppDb, backup: Backup, columns: BackupColumns) {

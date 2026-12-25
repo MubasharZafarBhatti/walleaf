@@ -1,3 +1,5 @@
+import { BalancePreview } from '../features/History';
+import { themedStyles , colors, spacing } from '../theme';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
@@ -15,8 +17,7 @@ import { buildGroupBreakdown, routeSentence, type GroupBreakdown, type GroupMemb
 import { previewGroupCollector, setGroupCollector } from '../services/groups/GroupCollector';
 import { personIdentity, selfIdentity } from '../services/split/SharedBillCalculation';
 import { readPersonSnapshot } from '../services/people/PersonService';
-import { buildBalanceCrossingMessage, resolvePeopleAction } from '../services/people/PeopleBalanceService';
-import { colors, spacing } from '../theme';
+import { buildBalanceCrossingMessage, resolvePeopleAction, settlementSummary } from '../services/people/PeopleBalanceService';
 import { dateKeyToInputDate, displayFullDate, inputDateToDateKey } from '../utils/date';
 import { formatMoney, minorUnitsToMoney, moneyToMinorUnits } from '../utils/money';
 import { makeId } from '../utils/id';
@@ -143,7 +144,7 @@ export function GroupDetailScreen({ route, navigation }: any) {
   const { group, expenses, positions, history } = snapshot;
   const openMember = (identity: string) => navigation.navigate('GroupMember', { groupId, identity, currency: snapshot.currency });
   const archive = () => form.submit(async () => {
-    if (!db || !await confirm({ title: 'Archive group?', message: `${snapshot.ambiguous || snapshot.targets.some((t) => t.remaining_minor) ? 'There are open or unreconciled amounts. ' : ''}History and balances will remain visible under archived groups, but new expenses and settlements will be disabled. Archiving does not settle balances or move any money.`, confirmText: 'Archive', destructive: true })) return;
+    if (!db || !await confirm({ title: 'Remove from Groups?', message: `${snapshot.ambiguous || snapshot.targets.some((t) => t.remaining_minor) ? 'There are open or unreconciled amounts. ' : ''}History and balances will remain visible under archived groups, but new expenses and settlements will be disabled. Archiving does not settle balances or move any money.`, confirmText: 'Remove', destructive: true })) return;
     try { await archiveGroup(db, groupId, group.updated_at); await form.saved('Group archived', retry); }
     catch (reason) { showDialog({ title: 'Could not archive', message: reason instanceof Error ? reason.message : 'Try again.' }); }
   });
@@ -181,7 +182,7 @@ export function GroupDetailScreen({ route, navigation }: any) {
       <Text style={styles.muted}>{snapshot.ambiguous ? 'This is the unallocated position, not a confirmed amount to pay. Review earlier money first.' : 'Your position from this group only. Global People balances may be different.'}</Text>
       <Text style={styles.muted}>Group expenses: {fmt(expenses.reduce((sum, e) => sum + e.total_amount_minor, 0))}</Text>
     </Card>
-    {!group.is_archived ? <><PrimaryButton title="Add Group Expense" onPress={() => navigation.navigate('Split', { groupId, ...(breakdown?.collector.identity ? { collector: breakdown.collector.identity } : {}) })} /><SecondaryButton title="Rename / Manage Members" onPress={() => navigation.navigate('GroupEdit', { groupId })} /><SecondaryButton title="Archive Group" disabled={form.saving} onPress={archive} /></> : <PrimaryButton title="Restore Group" onPress={restore} saving={form.saving} />}
+    {!group.is_archived ? <><PrimaryButton title="Add Group Expense" onPress={() => navigation.navigate('Split', { groupId, ...(breakdown?.collector.identity ? { collector: breakdown.collector.identity } : {}) })} /><SecondaryButton title="Rename / Manage Members" onPress={() => navigation.navigate('GroupEdit', { groupId })} /><SecondaryButton title="Remove from Groups" destructive disabled={form.saving} onPress={archive} /></> : <PrimaryButton title="Restore Group" onPress={restore} saving={form.saving} />}
     <GroupTotals breakdown={breakdown} fmt={fmt} onOpen={openMember} {...(!group.is_archived && expenses.length ? { collectorRows, onCollector: chooseCollector } : {})} />
     <SectionHeader title="Balances with you" />
     {positions.map((p) => <Card key={p.personId}>
@@ -196,7 +197,7 @@ export function GroupDetailScreen({ route, navigation }: any) {
     {snapshot.invalidHistory ? <Text style={styles.muted}>Some older obligations have invalid links. They remain read-only; no amounts have been guessed.</Text> : null}
     {!group.is_archived ? <SecondaryButton title="Review earlier money / reconciliation" onPress={() => navigation.navigate('GroupReconcile', { groupId, currency: snapshot.currency })} /> : null}
     <SectionHeader title="Payments applied to this group" />
-    {history.length ? history.map((entry) => <ListRow key={entry.id} card icon="person-outline" iconTone={['GIVEN', 'PAID_BACK'].includes(entry.type) ? 'negative' : 'positive'} title={`${['GIVEN', 'PAID_BACK'].includes(entry.type) ? 'Paid to' : 'Received from'} ${entry.person_name}`} subtitle={`${displayFullDate(entry.occurred_on)} | ${entry.title} | Group portion ${fmt(entry.allocated_minor)} of ${fmt(entry.amount_minor)}`} right={<MoneyText amount={entry.allocated_minor} />} onPress={() => navigation.navigate('ActivityDetail', { kind: 'person', sourceId: entry.id })} />) : <Text style={styles.muted}>No payments allocated yet. Earlier cash is never assigned automatically.</Text>}
+    {history.length ? history.map((entry) => <ListRow key={entry.id} card icon="person-outline" iconTone={['GIVEN', 'PAID_BACK'].includes(entry.type) ? 'negative' : 'positive'} title={`${['GIVEN', 'PAID_BACK'].includes(entry.type) ? 'Paid to' : 'Received from'} ${entry.person_name}`} subtitle={entry.settlement_cash_minor != null ? settlementSummary(['BORROWED_FROM', 'RECEIVED_BACK'].includes(entry.type), entry.amount_minor, entry.settlement_cash_minor, snapshot.currency) : `${displayFullDate(entry.occurred_on)} | ${entry.title} | Group portion ${fmt(entry.allocated_minor)} of ${fmt(entry.amount_minor)}`} right={<MoneyText amount={entry.settlement_cash_minor ?? entry.allocated_minor} />} onPress={() => navigation.navigate('ActivityDetail', { kind: 'person', sourceId: entry.id })} />) : <Text style={styles.muted}>No payments allocated yet. Earlier cash is never assigned automatically.</Text>}
     {snapshot.offsets.length ? <><SectionHeader title="Confirmed offsets — no money moved" />{snapshot.offsets.map((offset) => <ListRow key={offset.id} card icon="git-compare-outline" title={offset.person_name} subtitle={`${offset.source_title} offset against ${offset.target_title}`} right={<MoneyText amount={offset.amount_minor} />} />)}</> : null}
     <SectionHeader title="Shared expenses" />
     {expenses.map((expense) => <Pressable key={expense.id} accessibilityRole="button" accessibilityLabel={`Open ${expense.title} details`} onPress={() => navigation.navigate('ActivityDetail', { kind: 'shared', sourceId: expense.id })}>
@@ -375,7 +376,7 @@ export function GroupReconcileScreen({ route, navigation }: any) {
     <PrimaryButton title="Apply Existing Money (No Cash Movement)" disabled={!pair || !Number.isSafeInteger(moneyToMinorUnits(amount)) || moneyToMinorUnits(amount) <= 0 || moneyToMinorUnits(amount) > pair.source.available_minor || moneyToMinorUnits(amount) > pair.target.remaining_minor} saving={form.saving} onPress={() => save(false)} />
     <SecondaryButton title="Remaining Money Was Unrelated to This Obligation" disabled={!pair || form.saving} onPress={() => save(true)} />
     {snapshot.exclusions.map((x) => <ListRow key={`${x.source_entry_id}:${x.target_entry_id}`} card icon="close-circle-outline" title={x.source_title} subtitle={`Marked unrelated to ${x.target_title}; tap to review again`} onPress={() => void form.submit(async () => { if (!db || !await confirm({ title: 'Review this pair again?', message: 'The pair will need reconciliation again. No money moves.', confirmText: 'Review again' })) return; await setAllocationUnrelated(db, x.source_entry_id, x.target_entry_id, false); await form.saved('Choice reopened', retry); })} />)}
-    <SecondaryButton title="Back" onPress={() => dirty.discard(() => navigation.goBack())} />
+    <SecondaryButton title="Back" onPress={() => dirty.discard(() => dirty.leave(()=>navigation.goBack()))} />
   </FormScreen>;
 }
 
@@ -420,9 +421,15 @@ export function GroupSettleScreen({ route, navigation }: any) {
   const targets = snapshot?.targets.filter((t) => t.person_id === personId && t.direction === Number(direction) && t.remaining_minor > 0) ?? [];
   const selectedAmounts = targets.filter((target) => amounts[target.id]?.trim()).map((target) => ({ amount: moneyToMinorUnits(amounts[target.id]), cap: target.remaining_minor }));
   const validAmounts = selectedAmounts.length > 0 && selectedAmounts.every(({ amount, cap }) => Number.isSafeInteger(amount) && amount > 0 && amount <= cap) && Number.isSafeInteger(selectedAmounts.reduce((sum, row) => sum + row.amount, 0));
+  const [adjust, setAdjust] = useState(false);
+  const due = Math.abs(position?.balanceMinor ?? 0);
+  const cash = moneyToMinorUnits(amount);
+  const differs = method === 'NET' && due > 0 && Number.isSafeInteger(cash) && cash > 0 && cash !== due;
+  const adjusting = differs && adjust;
+  const summary = adjusting ? settlementSummary(position!.balanceMinor > 0, due, cash, snapshot?.currency) : '';
   let netPlan: ReturnType<typeof buildGroupNetSettlement> | null = null;
   let netError = '';
-  try { if (snapshot) netPlan = buildGroupNetSettlement(snapshot.targets, personId, moneyToMinorUnits(amount)); }
+  try { if (snapshot) netPlan = buildGroupNetSettlement(snapshot.targets, personId, adjusting ? due : cash); }
   catch (reason) { netError = reason instanceof Error ? reason.message : 'Check the amount.'; }
   const save = () => form.submit(async () => {
     if (!db || !snapshot || !position) return;
@@ -440,10 +447,10 @@ export function GroupSettleScreen({ route, navigation }: any) {
       const action = receiving ? 'BORROW' : 'GIVE';
       const resolved = resolvePeopleAction(person.balanceMinor, action, total);
       if (resolved.requiresCrossingConfirmation && !await confirm({ title: 'Balance changes direction', message: buildBalanceCrossingMessage(person.person.name, person.balanceMinor, action, total, snapshot.currency), confirmText: 'Continue' })) return;
-      if (!receiving && total > 0 && !await confirmOutflow(accountId, total)) return;
-      const explanation = offsets.length ? `This will offset ${fmt(netPlan!.offsetMinor)} you owe against ${fmt(position.owedMinor)} ${position.name} owes you and record ${total ? `a net payment of ${fmt(total)} ${receiving ? 'to you' : `to ${position.name}`}` : 'no cash payment'}.` : `${fmt(total)} ${receiving ? 'received from' : 'paid to'} ${position.name} for ${snapshot.group.name}.`;
+      if (!receiving && total > 0 && !await confirmOutflow(accountId, adjusting ? cash : total)) return;
+      const explanation = adjusting ? `${summary} This clears the group balance with ${position.name}.${offsets.length ? ' Offset ' + fmt(netPlan!.offsetMinor) + ' between bills.' : ''}` : offsets.length ? `This will offset ${fmt(netPlan!.offsetMinor)} you owe against ${fmt(position.owedMinor)} ${position.name} owes you and record ${total ? `a net payment of ${fmt(total)} ${receiving ? 'to you' : `to ${position.name}`}` : 'no cash payment'}.` : `${fmt(total)} ${receiving ? 'received from' : 'paid to'} ${position.name} for ${snapshot.group.name}.`;
       if (!await confirm({ title: offsets.length ? 'Confirm net settlement' : receiving ? 'Confirm money received' : 'Confirm payment sent', message: `${explanation}\n\n${total ? 'Only the actual payment moves money.' : 'This offsets group obligations only; no money moves.'} No Income, Expense or Spending Plan spending is created.`, confirmText: 'Record Settlement' })) return;
-      await settleGroup(db, { requestId: requestId.current, groupId: snapshot.group.id, personId, accountId, occurredOn, targets: selected, offsets, nettingConfirmed: offsets.length > 0, note, expectedRevision: snapshot.revision, expectedBalanceMinor: person.balanceMinor, crossingConfirmed: resolved.requiresCrossingConfirmation });
+      await settleGroup(db, { settlementCashMinor: adjusting ? cash : undefined, requestId: requestId.current, groupId: snapshot.group.id, personId, accountId, occurredOn, targets: selected, offsets, nettingConfirmed: offsets.length > 0, note, expectedRevision: snapshot.revision, expectedBalanceMinor: person.balanceMinor, crossingConfirmed: resolved.requiresCrossingConfirmation });
       await form.saved('Settlement recorded', () => dirty.leave(() => navigation.goBack()), true);
     } catch (reason) { showDialog({ title: 'Could not settle', message: reason instanceof Error ? reason.message : 'Your input has been kept.' }); }
   });
@@ -460,11 +467,16 @@ export function GroupSettleScreen({ route, navigation }: any) {
       {entry.note ? <Text style={styles.muted}>{entry.note}</Text> : null}
     </Card>)}
     <SectionHeader title="Current balance" />
-    <Card><Text>They owe you: {fmt(position?.owedMinor ?? 0)}</Text><Text>You owe them: {fmt(position?.oweMinor ?? 0)}</Text><Text style={[styles.body, { color: (position?.balanceMinor ?? 0) < 0 ? colors.negative : colors.positive }]}>{position?.balanceMinor ? position.balanceMinor > 0 ? `${position.name} owes you ${fmt(position.balanceMinor)} net` : `You owe ${position.name} ${fmt(-position.balanceMinor)} net` : position?.owedMinor ? 'Net zero; confirm the offset to clear both directions.' : 'You are settled with this person in this group.'}</Text></Card>
+    <Card><Text style={{ color: colors.text }}>They owe you: {fmt(position?.owedMinor ?? 0)}</Text><Text style={{ color: colors.text }}>You owe them: {fmt(position?.oweMinor ?? 0)}</Text><Text style={[styles.body, { color: (position?.balanceMinor ?? 0) < 0 ? colors.negative : colors.positive }]}>{position?.balanceMinor ? position.balanceMinor > 0 ? `${position.name} owes you ${fmt(position.balanceMinor)} net` : `You owe ${position.name} ${fmt(-position.balanceMinor)} net` : position?.owedMinor ? 'Net zero; confirm the offset to clear both directions.' : 'You are settled with this person in this group.'}</Text></Card>
     {blocked ? <><Text style={styles.muted}>Reconcile earlier money first. Archived groups cannot record new payments.</Text><SecondaryButton title="Review Earlier Money" onPress={() => navigation.navigate('GroupReconcile', { groupId: snapshot.group.id, personId })} /></> : null}
     {method === 'NET' ? <>
       {netPlan?.offsetMinor ? <Text style={styles.muted}>This will offset {fmt(netPlan.offsetMinor)} you owe against {fmt(position?.owedMinor ?? 0)} they owe you. Only the entered net payment will move money, after confirmation.</Text> : null}
       <TextField label="Amount being settled" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />
+      {differs ? <Card>
+        <Text style={{ color: colors.text }}>{adjusting ? summary : 'You can clear the full group balance with this payment.'}</Text>
+        <SecondaryButton title={adjusting ? 'Use exact payment only' : 'Settle in full and adjust difference'} onPress={() => setAdjust(!adjust)} />
+      </Card> : null}
+      <BalancePreview accountId={accountId} change={(position?.balanceMinor ?? 0) < 0 ? -cash : cash} />
       {netError ? <Text accessibilityRole="alert" style={{ color: colors.negative }}>{netError}</Text> : null}
     </> : null}
     <SecondaryButton title={customize ? 'Hide settlement details' : 'Customize settlement'} onPress={() => setCustomize((value) => !value)} />
@@ -483,17 +495,17 @@ export function GroupSettleScreen({ route, navigation }: any) {
   </FormScreen>;
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   positionHeader: { flexDirection: 'row', alignItems: 'center', columnGap: spacing.md, marginBottom: spacing.xs },
   body: { color: colors.text, fontWeight: '600', fontSize: 16, marginVertical: spacing.sm },
   muted: { color: colors.muted, marginBottom: spacing.sm },
   choice: { padding: spacing.md, marginBottom: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface },
-  tag: { alignItems: 'flex-end', marginLeft: spacing.sm },
+  tag: { maxWidth:'55%',alignItems: 'flex-end', marginLeft: spacing.sm },
   tagLabel: { fontSize: 13, fontWeight: '600' },
   tagAmount: { fontSize: 15, fontWeight: '700' },
-  line: { flexDirection: 'row', justifyContent: 'space-between', columnGap: spacing.md, paddingVertical: spacing.xs },
+  line: { flexWrap:'wrap',flexDirection: 'row', justifyContent: 'space-between', columnGap: spacing.md, paddingVertical: spacing.xs },
   lineStrong: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: spacing.xs, paddingTop: spacing.sm, marginBottom: spacing.sm },
   lineLabel: { color: colors.muted, flexShrink: 1 },
   lineLabelStrong: { color: colors.text, fontWeight: '700' },
   lineValue: { color: colors.text, fontWeight: '600' },
-});
+}));

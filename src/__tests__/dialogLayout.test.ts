@@ -67,3 +67,10 @@ test('each reopened/replaced dialog remounts content so a prior scroll position 
   await act(async () => dialog.showDialog({ title: 'Same title', message: 'Long content '.repeat(80) })); const previous = node('sage-dialog-content');
   await act(async () => dialog.showDialog({ title: 'Same title', message: 'Long content '.repeat(80) })); expect(node('sage-dialog-content')).not.toBe(previous);
 });
+
+test('an outside tap cancels a destructive confirmation without accepting it', async () => {
+  let answer!: Promise<boolean>;
+  await act(async () => { answer = dialog.confirm({title:'Delete record?', message:'Confirm', destructive:true}); });
+  await act(async () => button('Dismiss dialog').props.onPress());
+  await expect(answer).resolves.toBe(false);
+});

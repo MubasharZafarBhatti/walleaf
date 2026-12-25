@@ -13,9 +13,9 @@ export function backupFileName(now = new Date()): string {
   return `walleaf-backup-${date}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}.json`;
 }
 
-export async function shareBackup(text: string): Promise<void> {
+export async function shareBackup(text: string, encrypted = false): Promise<void> {
   if (!await Sharing.isAvailableAsync()) throw new Error('File sharing is unavailable on this device.');
-  const file = new File(Paths.cache, backupFileName());
+  const file = new File(Paths.cache, encrypted ? backupFileName().replace('.json', '.encrypted.json') : backupFileName());
   if (file.exists) file.delete();
   file.create();
   try {
@@ -39,11 +39,12 @@ export async function selectBackup(): Promise<string | null> {
   if (!asset || !/^(file|content):\/\//.test(asset.uri)) throw new Error('Choose a local backup document.');
   const file = android ? new File(Paths.cache, `${makeId('backup-import')}.json`) : new File(asset.uri);
   try {
-    if ((asset.size ?? 0) > MAX_BACKUP_BYTES) throw new Error('Choose a backup smaller than 25 MB.');
+    const limit = asset.name?.includes('.encrypted') ? Math.ceil(MAX_BACKUP_BYTES * 4 / 3) + 1024 : MAX_BACKUP_BYTES;
+    if ((asset.size ?? 0) > limit) throw new Error('Choose a backup smaller than 25 MB.');
     if (android) await copyAsync({ from: asset.uri, to: file.uri });
-    if (file.size > MAX_BACKUP_BYTES) throw new Error('Choose a backup smaller than 25 MB.');
+    if (file.size > limit) throw new Error('Choose a backup smaller than 25 MB.');
     const text = await file.text();
-    if (backupTextBytes(text) > MAX_BACKUP_BYTES) throw new Error('Choose a backup smaller than 25 MB.');
+    if (backupTextBytes(text) > limit) throw new Error('Choose a backup smaller than 25 MB.');
     return text;
   } finally {
     // Only remove the picker-owned cache copy, never an original document.

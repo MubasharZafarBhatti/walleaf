@@ -18,6 +18,27 @@ async function setup() {
   return { ...harness, awais, id, entry, state, cashBefore };
 }
 
+test.each([
+  ['BORROW', 64250, 64000],
+  ['GIVE', 25700, 26000],
+  ['BORROW', 25700, 26000],
+  ['GIVE', 64250, 64000],
+] as const)('adjusted %s clears %i with %i cash', async (action, due, paid) => {
+  const t = await reminderDatabase();
+  try {
+    const personId = await repo.savePerson(t.db, 'Sam');
+    const cash = async () => (await readAccountSnapshot(t.db, CASH)).currentBalanceMinor;
+    const sign = action === 'BORROW' ? 1 : -1;
+    await recordPeopleAction(t.db, { personId, action: sign === 1 ? 'GIVE' : 'BORROW', amountMinor: due, accountId: CASH, expectedBalanceMinor: 0 });
+    const before = await cash();
+    const payment = { personId, action, amountMinor: due, settlementCashMinor: paid, accountId: CASH, expectedBalanceMinor: sign * due };
+    await recordPeopleAction(t.db, payment);
+    expect((await readPersonSnapshot(t.db, personId)).balanceMinor).toBe(0);
+    await expect(recordPeopleAction(t.db, payment)).rejects.toThrow(/balance changed/);
+    expect(await cash()).toBe(before + sign * paid);
+  } finally { t.close(); }
+});
+
 test('a plain Give record is editable and its edit moves cash and balance together', async () => {
   const t = await setup();
   try {

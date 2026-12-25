@@ -1,10 +1,13 @@
+import { displayFullDate } from "../utils/date";
+import * as deviceSettings from '../features/device';
 import { act, createElement } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
-import { AppState, FlatList, Text } from 'react-native';
+import { AppState, FlatList, ScrollView, StyleSheet, Text } from 'react-native';
 import { ActivityDetailScreen, ActivityListScreen } from '../navigation/ActivityScreens';
 import { AboutScreen, getHomeGreeting, getHomeGreetingCopy, HomeScreen, mainTabSceneStyle } from '../navigation/AppNavigator';
 import appConfig from '../../app.json';
 import { Card, ListRow, MoneyText, PrimaryButton, SecondaryButton, TextField } from '../components/common';
+import { HomeToolSettings } from '../features/HomeTools';
 import { Picker } from '../components/forms';
 import { listActivity, ordinaryReadOnlyReason, readSharedEvent, type ActivityRow } from '../services/activity/ActivityService';
 import { deleteSharedExpense, sharedReadOnlyReason } from '../services/sharedExpense/SharedExpenseService';
@@ -38,6 +41,7 @@ const row = { id: 'transaction:tx', kind: 'transaction', source_id: 'tx', type: 
 let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.spyOn(deviceSettings,'usePreferences').mockReturnValue({...deviceSettings.preferences(),homeSection:'recent'});
   mockFocused = true;
   mockData.settings.user_name = 'Mubashar';
   delete mockData.settings.activity_sort_order;
@@ -59,7 +63,7 @@ beforeEach(() => {
   jest.mocked(readRecordedPaymentDeletion).mockRejectedValue(new Error('Unlinked history'));
   jest.mocked(deleteRecordedPayment).mockResolvedValue(undefined);
 });
-afterEach(async () => { if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; });
+afterEach(async () => { jest.restoreAllMocks(); if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; });
 
 async function detail(kind = 'transaction') {
   await act(async () => { renderer = create(createElement(ActivityDetailScreen, { navigation: mockNavigation, route: { params: { kind, sourceId: 'tx' } } })); });
@@ -105,7 +109,7 @@ test('Home and Transactions render the canonical account/reason adjustment subti
   await act(async () => renderer!.unmount());
   await act(async () => { renderer = create(createElement(ActivityListScreen, { navigation: mockNavigation })); });
   const list = renderer!.root.findByType(FlatList);
-  expect(list.props.renderItem({ item: adjustment }).props.subtitle).toContain('HBL · Bank reconciliation ·');
+  expect(list.props.renderItem({ item: adjustment }).props.subtitle).toBe('HBL · Bank reconciliation');
 });
 
 test('About displays actual config version/build and concise local-first privacy copy', async () => {
@@ -136,12 +140,12 @@ test('Activity filters send SQL filter state; custom From/To reuse actual calend
   // Type and Date range are inside the Filter panel.
   await act(async () => renderer!.root.findAll((node) => node.props.accessibilityLabel === 'Filter' && typeof node.props.onPress === 'function')[0].props.onPress());
   await act(async () => picker('Type').props.setValue('SHARED'));
-  expect(listActivity).toHaveBeenLastCalledWith(mockData.db, expect.objectContaining({ type: 'SHARED' }));
+  expect(listActivity).toHaveBeenLastCalledWith(mockData.db, expect.objectContaining({ type: 'ALL' }));
   await act(async () => picker('Date range').props.setValue('CUSTOM'));
   const dates = renderer!.root.findAllByType(TextField).filter((node) => ['From', 'To'].includes(node.props.label));
   expect(dates).toHaveLength(2);
   expect(dates.every((node) => node.props.placeholder === 'DD-MM-YYYY')).toBe(true);
-  await act(async () => picker('Person').props.setValue('ali')); // same open panel
+  await button('More filters'); await act(async () => picker('Person').props.setValue('ali')); await button('Apply filters');
   expect(listActivity).toHaveBeenLastCalledWith(mockData.db, expect.objectContaining({ personId: 'ali', range: 'CUSTOM' }));
 });
 
@@ -249,7 +253,7 @@ async function list() {
   await act(async () => { renderer = create(createElement(ActivityListScreen, { navigation: mockNavigation })); });
 }
 async function button(title: string) {
-  await act(async () => renderer!.root.findAllByType(SecondaryButton).find((node) => node.props.title === title)!.props.onPress());
+  await act(async () => [...renderer!.root.findAllByType(SecondaryButton),...renderer!.root.findAllByType(PrimaryButton)].find((node) => node.props.title === title || (title==='Filter' && node.props.title.startsWith('Filter ·')))!.props.onPress());
 }
 const picker = (label: string) => renderer!.root.findAllByType(Picker).find((node) => node.props.label === label)!;
 const text = () => renderer!.root.findAllByType(Text).flatMap((node) => node.props.children).filter((value) => typeof value === 'string' || typeof value === 'number').join(' ');
@@ -269,13 +273,13 @@ test('new filters keep old results visible without a loading placeholder and obs
   let finishOlder!: (value: ActivityRow[]) => void;
   jest.mocked(listActivity).mockImplementationOnce(() => new Promise((resolve) => { finishOlder = resolve; }));
   await button('Filter');
-  await act(async () => picker('Type').props.setValue('INCOME'));
+  await act(async () => picker('Type').props.setValue('INCOME')); await button('Apply filters');
   expect(renderer!.root.findByType(FlatList).props.data).toEqual([row]);
   expect(renderer!.root.findByType(FlatList).props.refreshing).toBe(false);
   expect(text()).not.toContain('Loading activity...');
   const latest = { ...row, title: 'New filter result' };
   jest.mocked(listActivity).mockResolvedValueOnce([latest]);
-  await act(async () => picker('Type').props.setValue('TRANSFER'));
+  await button('Filter'); await act(async () => picker('Type').props.setValue('TRANSFER')); await button('Apply filters');
   await act(async () => finishOlder([{ ...row, title: 'Obsolete result' }]));
   expect(renderer!.root.findByType(FlatList).props.data).toEqual([latest]);
 });
@@ -322,10 +326,10 @@ test('custom range errors prevent SQL reads, remain correctable and are not data
   await act(async () => picker('Date range').props.setValue('CUSTOM'));
   const field = (label: string) => renderer!.root.findAllByType(TextField).find((node) => node.props.label === label)!;
   await act(async () => { field('From').props.onChangeText('12-09-2026'); field('To').props.onChangeText('01-09-2026'); });
-  expect(text()).toContain('To must be on or after From');
+  await button('Apply filters');expect(text()).toContain('Choose a valid start and end date');
   const count = jest.mocked(listActivity).mock.calls.length;
   expect(renderer!.root.findAllByType(SecondaryButton).some((node) => node.props.title === 'Retry')).toBe(false);
-  await act(async () => field('To').props.onChangeText('12-09-2026'));
+  await act(async () => field('To').props.onChangeText('12-09-2026')); await button('Apply filters');
   expect(listActivity).toHaveBeenCalledTimes(count + 1);
   expect(listActivity).toHaveBeenLastCalledWith(mockData.db, expect.objectContaining({ from: '2026-09-12', to: '2026-09-12' }));
 });
@@ -348,12 +352,12 @@ test('custom From opens the actual Sage calendar and Today selects through the f
 test('collapsed filters display selected names, reopen intact, and clear together', async () => {
   await list();
   await button('Filter');
-  await act(async () => { picker('Account').props.setValue('cash'); picker('Category').props.setValue('food'); picker('Person').props.setValue('ali'); });
-  await button('Hide filters');
-  expect(text()).toContain('Account: Cash | Category: Food | Person: Ali');
+  await button('More filters');await act(async () => { picker('Account').props.setValue('cash'); picker('Category').props.setValue('food'); picker('Person').props.setValue('ali'); });
+  await button('Apply filters');
+  for(const t of ['Account: Cash','Category: Food','Person: Ali'])expect(text()).toContain(t);
   await button('Filter');
   expect(picker('Person').props.value).toBe('ali');
-  await button('Clear filters');
+  await button('Clear filters');await button('Apply filters');
   expect(listActivity).toHaveBeenLastCalledWith(mockData.db, expect.objectContaining({ accountId: '', categoryId: '', personId: '', groupId: '', type: 'ALL', range: 'ALL' }));
 });
 
@@ -596,8 +600,8 @@ test('Type and Date range sit inside the Filter panel and show in the collapsed 
   expect(picker('Type')).toBeUndefined();
   await button('Filter');
   await act(async () => { picker('Type').props.setValue('INCOME'); picker('Date range').props.setValue('THIS_MONTH'); });
-  await button('Hide filters');
-  expect(text()).toContain('Type: Income | Dates: This month');
+  await button('Apply filters');
+  expect(text()).toContain('Type: Income');expect(text()).toContain('Dates: This month');
 });
 
 test('Transactions sort button sits right of Filter at the same width, defaults to date, and saves the other order', async () => {
@@ -616,9 +620,161 @@ test('Transactions sort button sits right of Filter at the same width, defaults 
   expect(jest.mocked(listActivity).mock.calls.at(-1)![1]).toEqual(expect.objectContaining({ order: 'CREATED' }));
 });
 
+test.each(['DATE','CREATED'])('Transactions shows a single daily heading and full spending in %s order',async order=>{
+  mockData.settings.activity_sort_order = order;
+  mockData.db.getAllAsync.mockResolvedValue([{day:row.occurred_on,currency:'PKR',spent:12345,earned:0,count:4}]);
+  jest.mocked(listActivity).mockResolvedValue([row,{...row,id:'transaction:second'}]);
+  await act(async () => { renderer = create(createElement(ActivityListScreen, { navigation: mockNavigation })); });
+  expect(text().split(displayFullDate(row.occurred_on))).toHaveLength(2);
+  expect(text()).toMatch(/Spent\s+Rs\. 123\.45/);
+});
+
 test('a saved entry-created order is used after a restart', async () => {
   mockData.settings.activity_sort_order = 'CREATED';
   await act(async () => { renderer = create(createElement(ActivityListScreen, { navigation: mockNavigation })); });
   expect(renderer!.root.findAllByType(SecondaryButton).some((node) => node.props.title === 'By Entry')).toBe(true);
   expect(jest.mocked(listActivity).mock.calls.at(-1)![1]).toEqual(expect.objectContaining({ order: 'CREATED' }));
+});
+
+test('Home retains Add, Split and Recent Activity with Accounts as the default third action', async () => {
+  await act(async () => { renderer = create(createElement(HomeScreen, { navigation: mockNavigation })); });
+  const homeScroll = renderer!.root.findAllByType(ScrollView)[0];
+  expect(homeScroll.props.showsVerticalScrollIndicator).toBe(false);
+  expect(homeScroll.props.scrollEnabled).not.toBe(false);
+  const button = (label:string) => renderer!.root.findAll(n => n.props.accessibilityLabel === label && !!n.props.onPress)[0];
+  expect(button('Add transaction')).toBeDefined();
+  expect(renderer!.root.findAllByProps({testID:'split-receipt'}).length).toBeGreaterThan(0);
+  await act(async () => button('Spent').props.onPress());
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('Insights');
+  expect(button('View all activity')).toBeDefined();
+  expect(button('Hide Home amounts')).toBeUndefined();
+  await act(async () => button('Split an expense').props.onPress());
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('Split');
+  await act(async () => button('Accounts').props.onPress());
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('Accounts');
+});
+
+test('a long Home greeting yields space to both fixed header controls', async () => {
+  const previous = mockData.accounts;
+  mockData.accounts = [{ id:'cash', name:'Cash', currency:'PKR', opening_balance_minor:250000 }] as any;
+  mockData.settings.user_name = 'LongName'.repeat(12);
+  try {
+    await act(async () => { renderer = create(createElement(HomeScreen, { navigation: mockNavigation })); });
+    const title = renderer!.root.findAllByType(Text).find(n => n.props.accessibilityLabel?.includes('LongName'))!;
+    expect(StyleSheet.flatten(title.props.style)).toMatchObject({flex:1, minWidth:0});
+    expect(title.props.numberOfLines).toBe(2);
+    const eye = renderer!.root.findAllByProps({accessibilityLabel:'Hide Home amounts'})[0];
+    expect(eye.parent!.props.style).toMatchObject({flexShrink:0});
+    for (const control of [eye,renderer!.root.findAllByProps({accessibilityLabel:'Notifications'})[0]]) {
+      expect(control.props.style).toMatchObject({width:48, height:48});
+    }
+    const save=jest.spyOn(deviceSettings,'saveOption').mockResolvedValue(undefined);
+    await act(async () => eye.props.onPress());
+    expect(save).toHaveBeenCalledWith('masked','yes',undefined);
+    jest.spyOn(deviceSettings,'usePreferences').mockReturnValue({...deviceSettings.preferences(),masked:'yes'});
+    await act(async()=>{renderer!.unmount(); renderer=create(createElement(HomeScreen,{navigation:mockNavigation}));});
+    expect(text()).not.toContain('2,500');
+    expect(renderer!.root.findAllByProps({accessibilityLabel:'Show Home amounts'})[0].props.style.width).toBe(48);
+  } finally { mockData.accounts = previous; }
+});
+
+test('single balance opens accounts even when the shortcut and account name are hidden', async () => {
+  const previous = mockData.accounts;
+  mockData.accounts = [{ id:'cash', name:'Private wallet', currency:'PKR', opening_balance_minor:250000 }] as any;
+  const prefs = jest.spyOn(deviceSettings,'usePreferences');
+  const config = { ...deviceSettings.preferences(), homeBalance:'["cash"]', quick:'v2:', homeSection:'none' };
+  try {
+    prefs.mockReturnValue(config);
+    await act(async () => { renderer = create(createElement(HomeScreen, { navigation: mockNavigation })); });
+    expect(text()).not.toContain('Private wallet');
+    expect(text()).not.toContain('Recent Activity');
+    expect(renderer!.root.findAllByProps({accessibilityLabel:'Accounts'})).toHaveLength(0);
+    const balance = () => renderer!.root.findAllByProps({accessibilityHint:'Open accounts'})[0];
+    expect(balance().findAllByType(Text).map(t=>t.props.children).join('')).toContain('2,500');
+    await act(async () => balance().props.onPress());
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('Accounts');
+    prefs.mockReturnValue({...config,homeBalance:'named:["cash"]'});
+    await act(async () => renderer!.update(createElement(HomeScreen,{ navigation:mockNavigation })));
+    expect(text()).toContain('Private wallet');
+    expect(listActivity).not.toHaveBeenCalled();
+  } finally { prefs.mockRestore(); mockData.accounts = previous; }
+});
+
+test.each([['limits','Category budgets'],['month','Monthly summary'],['goals','Savings goals'],
+  ['safe','Safe to spend'],['calendar','Financial calendar'],['payday','Payday countdown'],
+  ['attention','Needs attention'],['insights','Smart insights'],['position','Financial snapshot'],
+  ['today','Today'],['favourites','Favourite expenses'],['savings','Savings opportunities']])('Home section %s replaces only the activity preview', async (homeSection, title) => {
+  const prefs = jest.spyOn(deviceSettings,'usePreferences').mockReturnValue({...deviceSettings.preferences(),homeSection});
+  try {
+    await act(async () => { renderer = create(createElement(HomeScreen,{navigation:mockNavigation})); });
+    expect(text()).toContain(title);
+    expect(text()).not.toContain('Recent Activity');
+    expect(listActivity).not.toHaveBeenCalled();
+    expect(renderer!.root.findAllByProps({accessibilityLabel:'Split an expense'}).length).toBeGreaterThan(0);
+  } finally { prefs.mockRestore(); }
+});
+
+test('switching between three panels mounts only the selected content', async ()=>{
+  const prefs = jest.spyOn(deviceSettings,'usePreferences').mockReturnValue({...deviceSettings.preferences(),homeSection:'recent,goals,calendar'});
+  try {
+    await act(async()=>{ renderer=create(createElement(HomeScreen,{navigation:mockNavigation})); });
+    const tabs=()=>renderer!.root.findAll(n=>n.props.accessibilityRole==='tab' && !!n.props.onPress && typeof n.type!=='string');
+    expect(text()).toContain('Recent Activity');
+    expect(text()).not.toContain('Financial calendar');
+    const press=async(label:string)=>{
+      const tab=tabs().find(n=>n.props.children?.props?.children===label);
+      await act(async()=>tab!.props.onPress());
+    };
+    await press('Goals');
+    expect(text()).toContain('Savings goals');
+    expect(text()).not.toContain('Recent Activity');
+    await press('Calendar');
+    expect(text()).toContain('Financial calendar');
+    expect(text()).not.toContain('Savings goals');
+    expect(listActivity).toHaveBeenCalledTimes(1);
+  }finally{prefs.mockRestore();}
+});
+
+test('Today is the default, includes prior activity in the opening balance and hides absent income',async()=>{
+ const original=mockData.accounts;
+ try{
+   expect(deviceSettings.preferences().homeSection).toBe('today');
+   jest.spyOn(deviceSettings,'usePreferences').mockReturnValue(deviceSettings.preferences());
+   mockData.accounts=[{id:'cash',name:'Cash',currency:'PKR',opening_balance_minor:100000}] as any;
+   Object.assign(mockData,{currentDateKey:'2026-09-12',transactions:[tx,{...tx,id:'other',occurred_on:'2026-09-11',amount_minor:5000}]});
+   await act(async()=>{renderer=create(createElement(HomeScreen,{navigation:mockNavigation}));});
+   expect(text()).toContain('Starting balance');expect(text()).toContain('Rs. 950');expect(text()).toContain('Spent ·');
+   expect(text()).not.toContain('Earned today');
+   await button('View today’s transactions');
+   expect(mockNavigation.navigate).toHaveBeenCalledWith('RangeActivity',expect.objectContaining({from:'2026-09-12',to:'2026-09-12'}));
+   Object.assign(mockData,{transactions:[tx,{...tx,id:'pay',type:'INCOME',amount_minor:20000}]});
+   await act(async()=>renderer!.update(createElement(HomeScreen,{navigation:mockNavigation})));
+   expect(text()).toContain('Earned today');expect(text()).toContain('Rs. 200');
+ }finally{mockData.accounts=original;delete (mockData as any).currentDateKey;}
+});
+
+test.each(['nayapay','ASK'])('new favourite honours default account %s',async id=>{
+  const prev=mockData.accounts;
+  try{
+    mockData.accounts=[{id:'cash',name:'Cash',currency:'PKR',type:'CASH'},{id:'nayapay',name:'NayaPay',currency:'PKR',type:'BANK'}] as any;
+    Object.assign(mockData.settings,{default_account_id:id});
+    await act(async()=>{renderer=create(createElement(HomeToolSettings,{navigation:mockNavigation,route:{params:{section:'favourites',currency:'PKR'}}}));});
+    expect(renderer!.root.findAllByType(Picker).find(p=>p.props.label==='Account')!.props.value).toBe(id==='ASK'?'':id);
+  }finally{mockData.accounts=prev;delete (mockData.settings as any).default_account_id;}
+});
+test('calendar opens the same detail card as the transaction list directly',async()=>{
+  jest.spyOn(deviceSettings,'usePreferences').mockReturnValue({...deviceSettings.preferences(),homeSection:'calendar'});
+  Object.assign(mockData,{currentDateKey:tx.occurred_on,transactions:[tx]});
+  try{
+    await act(async()=>{renderer=create(createElement(HomeScreen,{navigation:mockNavigation}));});
+    const item=renderer!.root.findAllByType(ListRow).find(r=>r.props.title==='Dinner')!;
+    await act(async()=>item.props.onPress());
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('ActivityDetail',{kind:'transaction',sourceId:'tx'});
+    expect(listActivity).not.toHaveBeenCalled();
+  }finally{delete (mockData as any).currentDateKey;}
+});
+test('savings opportunities has an explanation',async()=>{
+  jest.spyOn(deviceSettings,'usePreferences').mockReturnValue({...deviceSettings.preferences(),homeSection:'savings'});
+  await act(async()=>{renderer=create(createElement(HomeScreen,{navigation:mockNavigation}));});
+  expect(renderer!.root.findAllByProps({accessibilityLabel:'About Savings opportunities'})[0].props.accessibilityHint).toContain('No money is moved');
 });

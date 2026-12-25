@@ -165,7 +165,7 @@ test('going back from the cross-zero warning saves nothing', async () => {
 
 test('when settled, an expense someone paid is recorded as money you owe them, without a warning', async () => {
   await open();
-  await enter('Amount', '500');
+  await enter('Amount', '500'); await choose('Category',food);
   await choose('Paid by', shahbaz);
   expect(texts()).toEqual(expect.arrayContaining(['Now: Settled', 'After this: You owe Shahbaz Rs. 500']));
   await save();
@@ -180,7 +180,7 @@ test('paid by You is the normal expense from the chosen account, with its note',
   expect(picker('Paid by')!.props.value).toBe('SELF');
   expect(picker('Paid by')!.props.rows).toEqual([['SELF', 'You'], [shahbaz, 'Shahbaz']]);
   await enter('Amount', '200');
-  await enter('Note optional', 'Tea');
+  await choose('Category',food);await enter('Note optional', 'Tea');
   await save();
   expect(await repo.listTransactions(db)).toEqual([expect.objectContaining({ type: 'EXPENSE', amount_minor: 20000, source: 'MANUAL', note: 'Tea', account_id: cash })]);
   expect(await repo.listPersonEntries(db)).toEqual([]);

@@ -180,7 +180,7 @@ test('a backup keeps every currency, and an older one-currency backup restores i
   const service = new BackupService({ now: () => '2026-11-20T12:00:00.000Z', open: async (staging) => adapter(new DatabaseSync(staging ? ':memory:' : path, { enableForeignKeyConstraints: false })) });
   const text = await service.export();
   const backup = JSON.parse(text) as Backup;
-  expect(backup.schemaVersion).toBe(14);
+  expect(backup.schemaVersion).toBe(15);
   expect(backup.data.goals.map((goal) => [goal.name, goal.currency]).sort()).toEqual([['Laptop', 'USD'], ['Trip', 'EUR']]);
   await service.restore(text, async () => {});
   expect((await repo.listTransactions(db))[0].destination_amount_minor).toBe(2750000);

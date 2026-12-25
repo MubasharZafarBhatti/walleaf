@@ -243,13 +243,13 @@ export function PlannedPaymentDetailScreen({ route, navigation }: any) {
           type={plan.type === 'EXPENSE' ? 'negative' : 'positive'}
           style={{ fontSize: 28 }}
         />
-        <Text>Status: {due.label}</Text>
-        <Text>Category: {category?.name ?? 'Archived category'}</Text>
-        <Text>Account: {plan.account_name ?? account?.name ? accountLabel({ name: (plan.account_name ?? account?.name)!, currency: accountCurrency.get(plan.account_id) ?? mainCurrency }) : 'Unavailable account'}</Text>
-        <Text>Next due: {displayFullDate(plan.next_due_date)}</Text>
-        <Text>Recurrence: {formatRecurrenceLabel(plan.recurrence_type, plan.recurrence_interval)}</Text>
-        <Text>Reminder: {plan.reminder_enabled ? reminderOffsetLabel(plan.reminder_days_before) : 'Off'}</Text>
-        {plan.note ? <Text>Note: {plan.note}</Text> : <Text style={{ color: colors.muted }}>No note</Text>}
+        <Text style={{ color: colors.text }}>Status: {due.label}</Text>
+        <Text style={{ color: colors.text }}>Category: {category?.name ?? 'Archived category'}</Text>
+        <Text style={{ color: colors.text }}>Account: {plan.account_name ?? account?.name ? accountLabel({ name: (plan.account_name ?? account?.name)!, currency: accountCurrency.get(plan.account_id) ?? mainCurrency }) : 'Unavailable account'}</Text>
+        <Text style={{ color: colors.text }}>Next due: {displayFullDate(plan.next_due_date)}</Text>
+        <Text style={{ color: colors.text }}>Recurrence: {formatRecurrenceLabel(plan.recurrence_type, plan.recurrence_interval)}</Text>
+        <Text style={{ color: colors.text }}>Reminder: {plan.reminder_enabled ? reminderOffsetLabel(plan.reminder_days_before) : 'Off'}</Text>
+        {plan.note ? <Text style={{ color: colors.text }}>Note: {plan.note}</Text> : <Text style={{ color: colors.muted }}>No note</Text>}
         {reminderAck ? <Text style={{ color: colors.muted }}>{formatReminderAck(reminderAck)}</Text> : null}
       </Card>
 
@@ -257,7 +257,7 @@ export function PlannedPaymentDetailScreen({ route, navigation }: any) {
         <Card>
           <TextField label="Name" placeholder="Internet bill" value={name} onChangeText={setName} />
           {typeHasHistory ? (
-            <Text>Type: {plan.type === 'EXPENSE' ? 'Expense' : 'Income'} (kept fixed after history is recorded)</Text>
+            <Text style={{ color: colors.text }}>Type: {plan.type === 'EXPENSE' ? 'Expense' : 'Income'} (kept fixed after history is recorded)</Text>
           ) : (
             <Picker label="Type" value={type} setValue={(value) => {
               const nextType = value as PlannedPaymentType;

@@ -9,6 +9,8 @@ import { ReminderNavigationReady } from '../navigation/ReminderNavigationContext
 import { answerReminderIntroduction, shouldIntroduceReminders } from '../services/notifications/ReminderIntroduction';
 import { disableLocalReminders, enableLocalReminders, inspectReminderPermission, queueAppReminderReconciliation, readReminderDelivery } from '../services/notifications/NotificationService';
 import { getReminderStatusSnapshot, reminderStatusText, useReminderStatus, reminderDeliveryReady } from '../services/notifications/ReminderStatus';
+import { localNotificationApi } from '../services/notifications/LocalNotificationApi';
+import { REMINDER_MANAGER } from '../services/notifications/ReminderConstants';
 import { colors } from '../theme';
 import { LabelWithInfo } from './InfoTip';
 
@@ -95,12 +97,33 @@ export function ReminderPreferences() {
       dialog.showSuccess(result.failed.length ? 'Reminders are off. Remaining requests will be cancelled on retry.' : 'Reminders turned off');
     });
   };
+  const preview = async () => {
+    try {
+      const scheduled = await localNotificationApi.getAllScheduledNotificationsAsync();
+      const now = Date.now();
+      const pending = scheduled.flatMap(({ content }) => {
+        const data = content.data;
+        const at = data?.triggerTimestamp;
+        if (data?.managedBy !== REMINDER_MANAGER || typeof at !== 'number' || !(at > now)) return [];
+        const label = data.snoozed ? 'Snoozed' : content.title || 'Reminder';
+        return [{ at, label }];
+      }).sort((a,b) => a.at - b.at);
+      const dates = pending.slice(0, 5).map(r => r.label + '\n' + new Date(r.at).toLocaleString());
+      dialog.showDialog({ title: 'Scheduled reminders', message: dates.length
+        ? dates.join('\n\n') + (pending.length > 5 ? '\n\nShowing the next 5 of ' + pending.length : '')
+        : 'No payment or subscription reminders are scheduled. Set one in Upcoming.' });
+    } catch {
+      dialog.showDialog({title:'Schedule unavailable', message:'Refresh reminder status and try again.'});
+    }
+  };
   const retry = () => form.submit(async () => { if (db) await queueAppReminderReconciliation(db); });
   return <>
-    <ListRow card icon={enabled ? 'notifications-outline' : 'notifications-off-outline'} title="Notifications" subtitle={`${enabled ? 'On · local reminders only' : 'Off · local reminders only'}${enabled && (status.permission !== 'granted' || status.error?.code === 'CHANNEL_BLOCKED') ? ' · delivery blocked' : ''}`} right={<Text>{enabled ? 'On' : 'Off'}</Text>} onPress={form.saving ? undefined : toggle} />
+    <ListRow card icon={enabled ? 'notifications-outline' : 'notifications-off-outline'} title="Notifications" subtitle={`${enabled ? 'On · local reminders only' : 'Off · local reminders only'}${enabled && (status.permission !== 'granted' || status.error?.code === 'CHANNEL_BLOCKED') ? ' · delivery blocked' : ''}`} checked={enabled} onPress={form.saving ? undefined : toggle} />
     <Text accessibilityLiveRegion="polite" style={{ color: colors.muted }}>{reminderStatusText(status)}</Text>
     {status.permission === 'denied' && !status.canAskAgain || status.error?.code === 'CHANNEL_BLOCKED' ? <SecondaryButton title="Open device notification Settings" disabled={form.saving} onPress={() => { void Linking.openSettings().catch(() => dialog.showSuccess('Open this app’s notification permissions in device Settings.')); }} /> : status.permission !== 'granted' ? <SecondaryButton title={status.permission === 'undetermined' ? 'Enable Reminders' : 'Request notification permission'} disabled={form.saving} onPress={enable} /> : null}
-    <SecondaryButton title="Refresh reminder status" disabled={form.saving} onPress={retry} />
+    {enabled && status.permission === 'granted' && !status.error && status.scheduling !== 'failed'
+      ? <SecondaryButton title="View scheduled reminders" onPress={preview} />
+      : <SecondaryButton title="Refresh reminder status" disabled={form.saving} onPress={retry} />}
     {enabled && status.permission === 'granted' ? <BackgroundReminderHint /> : null}
   </>;
 }

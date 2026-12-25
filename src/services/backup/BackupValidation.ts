@@ -137,6 +137,10 @@ export async function validateBackupState(db: AppDb, backup: Backup): Promise<vo
     if (!split.deleted_at && await sharedIntegrityReason(db, await readSharedEvent(db, String(split.id)))) invalid('a shared expense has incomplete or inconsistent financial links.');
   }
   for (const row of data.transactions) if (row.cash_effect_minor !== null && (row.source !== 'SPLIT' || row.group_id === null)) invalid('unexpected transaction cash override.');
+  for (const row of data.person_entries) {
+    if (row.settlement_cash_minor != null && (row.settlement_cash_minor === row.amount_minor || row.type === 'ADJUSTMENT' || row.split_group_id != null || row.financial_event_id != null))
+      invalid('invalid settlement cash amount.');
+  }
   for (const row of data.person_entries) if (row.cash_effect_minor !== null && row.split_group_id === null) invalid('unexpected People cash override.');
   const eventOwners = new Set<string>();
   const eventParents = [...data.split_groups, ...data.transactions.filter((t) => t.source !== 'SPLIT'), ...data.person_entries.filter((e) => e.split_group_id === null)];
@@ -192,9 +196,10 @@ export async function validateBackupState(db: AppDb, backup: Backup): Promise<vo
   for (const request of data.group_settlement_requests) {
     let parsed: Record<string, unknown>;
     try { parsed = object(JSON.parse(String(request.request_json))); } catch { invalid('invalid settlement request.'); }
-    if (Object.keys(parsed).some((key) => !['requestId', 'groupId', 'personId', 'accountId', 'occurredOn', 'targets', 'expectedRevision', 'expectedBalanceMinor', 'crossingConfirmed', 'offsets', 'nettingConfirmed', 'note'].includes(key)) || ('crossingConfirmed' in parsed && typeof parsed.crossingConfirmed !== 'boolean') || ('nettingConfirmed' in parsed && typeof parsed.nettingConfirmed !== 'boolean') || ('note' in parsed && typeof parsed.note !== 'string')) invalid('unsupported settlement request fields.');
+    if (Object.keys(parsed).some((key) => !['requestId', 'groupId', 'personId', 'accountId', 'occurredOn', 'targets', 'expectedRevision', 'expectedBalanceMinor', 'crossingConfirmed', 'offsets', 'nettingConfirmed', 'note', 'settlementCashMinor'].includes(key)) || ('crossingConfirmed' in parsed && typeof parsed.crossingConfirmed !== 'boolean') || ('nettingConfirmed' in parsed && typeof parsed.nettingConfirmed !== 'boolean') || ('note' in parsed && typeof parsed.note !== 'string')) invalid('unsupported settlement request fields.');
     if (backup.schemaVersion < 11 && ('offsets' in parsed || 'nettingConfirmed' in parsed || 'note' in parsed)) invalid('legacy settlement has unsupported metadata.');
     const source = sources.get(request.source_entry_id);
+    if (parsed.settlementCashMinor !== (source?.settlement_cash_minor ?? undefined)) invalid('settlement cash does not match the payment.');
     const offsetOnly = source?.split_group_id != null;
     if (!source || parsed.requestId !== request.id || parsed.groupId !== request.group_id || parsed.personId !== source.person_id || !validDate(parsed.occurredOn) || typeof parsed.accountId !== 'string' || (!offsetOnly && (parsed.accountId !== source.account_id || parsed.occurredOn !== source.occurred_on)) || !Array.isArray(parsed.targets) || (!offsetOnly && !parsed.targets.length) || typeof parsed.expectedRevision !== 'string' || !Number.isSafeInteger(parsed.expectedBalanceMinor)) invalid('inconsistent settlement request identity.');
     if ('offsets' in parsed && !Array.isArray(parsed.offsets)) invalid('invalid settlement offsets.');
@@ -249,7 +254,7 @@ export async function validateBackupState(db: AppDb, backup: Backup): Promise<vo
   for (const key of settings.keys()) if (!supportedSettings.includes(String(key))) invalid('unsupported preference metadata.');
   if (settings.has('activity_sort_order') && !['DATE', 'CREATED'].includes(String(settings.get('activity_sort_order')))) invalid('invalid activity order preference.');
   // A default account that is not in the backup is harmless (the app falls back to Cash) but would be a dangling reference.
-  if (settings.has('default_account_id') && !data.accounts.some((account) => account.id === settings.get('default_account_id'))) invalid('default account is not part of this backup.');
+  if (settings.has('default_account_id') && settings.get('default_account_id') !== 'ASK' && !data.accounts.some((account) => account.id === settings.get('default_account_id'))) invalid('default account is not part of this backup.');
   if (settings.has('budget_auto_copy_processed_month') && !validDate(`${settings.get('budget_auto_copy_processed_month')}-01`)) invalid('invalid Spending Plan processing month.');
   for (const key of ['user_name', 'currency', 'week_start', 'budget_alert_threshold', 'theme', 'notifications_enabled', 'ai_enabled', 'setup_complete']) if (!settings.has(key)) invalid(`missing ${key} setting.`);
   if (!currencies.includes(String(settings.get('currency'))) || !['MONDAY', 'SUNDAY'].includes(String(settings.get('week_start'))) || settings.get('theme') !== 'Sage') invalid('unsupported settings.');

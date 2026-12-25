@@ -4,6 +4,7 @@ import { useAppData } from './useAppData';
 import { useAppDialog } from '../components/dialogs/AppDialogProvider';
 import { localNotificationApi } from '../services/notifications/LocalNotificationApi';
 import { createReminderTapCoordinator, parseReminderTap } from '../services/notifications/ReminderNavigation';
+import { REMINDER_MANAGER } from '../services/notifications/ReminderConstants';
 import { notificationFailure } from '../services/notifications/ReminderStatus';
 import { handleReminderAction, setReminderDatabase, setReminderPaymentListener } from '../services/notifications/ReminderActions';
 
@@ -13,11 +14,18 @@ export function useReminderNavigation() {
   const navigation = useRef<NavigationContainerRef<ParamListBase> | null>(null);
   const current = useRef({ db, ready, onboarded: settings?.setup_complete === 'true' });
   const everReady = useRef(false);
+  const [notice,setNotice]=useState(false);
   const [readyEpoch, setReadyEpoch] = useState<number | null>(null);
   const [pending, setPending] = useState(false);
   // Mark as paid pressed while the app is alive reuses this connection and refreshes the screens.
   useEffect(() => { setReminderDatabase(db); return () => setReminderDatabase(null); }, [db]);
   useEffect(() => { setReminderPaymentListener(() => { void refresh().catch(() => {}); }); return () => setReminderPaymentListener(null); }, [refresh]);
+  useEffect(()=>{
+    if(!notice || !ready || settings?.setup_complete !== 'true' || !navigation.current?.isReady()) return;
+    setNotice(false);
+    navigation.current.navigate('AlertHistory');
+    try {localNotificationApi.clearLastNotificationResponse();} catch { /* already handled */ }
+  },[notice,ready,readyEpoch,settings]);
   const coordinator = useRef<ReturnType<typeof createReminderTapCoordinator> | null>(null);
   useEffect(() => { current.current = { db, ready, onboarded: settings?.setup_complete === 'true' }; void coordinator.current?.flush().catch(() => {}); }, [db, ready, settings, readyEpoch]);
   useEffect(() => {
@@ -43,6 +51,8 @@ export function useReminderNavigation() {
     let subscription: { remove: () => void } | undefined;
     try {
       const respond = (response: unknown, cold: boolean) => {
+        const data=(response as {notification?:{request?:{content?:{data?:Record<string,unknown>}}}})?.notification?.request?.content?.data;
+        if(data?.managedBy===REMINDER_MANAGER && data.panel) { setNotice(true); return; }
         void handleReminderAction(response).catch(error => notificationFailure('response', error));
         controller.receive(response, cold);
       };
@@ -52,6 +62,7 @@ export function useReminderNavigation() {
     return () => { subscription?.remove(); controller.dispose(); coordinator.current = null; };
   }, [dialog]);
   return {
+    navigation,
     navigationRef: (value: NavigationContainerRef<ParamListBase> | null) => { navigation.current = value; },
     introductionReady: readyEpoch === (dataEpoch ?? 0) && !pending,
     onReady: () => { everReady.current = true; setReadyEpoch(dataEpoch ?? 0); void coordinator.current?.flush().catch(() => {}); },

@@ -347,13 +347,13 @@ test('migration 5 preserves every legacy row and ID/amount, protects old demo ID
   const legacy = snapshot();
   await openAppDatabase();
   legacy.transactions = legacy.transactions.map(row => ({ ...row, cash_effect_minor: null }));
-  legacy.person_entries = legacy.person_entries.map(row => ({ ...row, cash_effect_minor: null }));
+  legacy.person_entries = legacy.person_entries.map(row => ({ ...row, settlement_cash_minor: null, cash_effect_minor: null }));
   legacy.planned_payments = legacy.planned_payments.map(row => ({ ...row, schedule_provenance: null }));
   legacy.subscriptions = legacy.subscriptions.map(row => ({ ...row, schedule_provenance: null }));
   expect(snapshot()).toEqual({ ...legacy, split_groups: legacy.split_groups.map(row => ({ ...row, split_definition: null })), budgets: legacy.budgets.map(row => ({ ...row, ownership: 'USER', currency: 'PKR' })), goals: legacy.goals.map(row => ({ ...row, currency: 'PKR' })), transactions: legacy.transactions.map(row => ({ ...row, destination_amount_minor: null })), groups: legacy.groups.map(row => ({ ...row, is_archived: 0, user_managed: 0 })), subscriptions: legacy.subscriptions.map(row => ({ ...row, recurrence_anchor_day: null, user_managed: 0 })), entry_allocations: [], allocation_exclusions: [], group_settlement_requests: [], planned_payment_occurrences: [], subscription_payments: [] });
   const migrated = snapshot();
   const versions = await db.getAllAsync('SELECT * FROM schema_migrations ORDER BY version');
-  expect(versions).toHaveLength(14);
+  expect(versions).toHaveLength(15);
   await openAppDatabase();
   expect(snapshot()).toEqual(migrated);
   expect(await db.getAllAsync('SELECT * FROM schema_migrations ORDER BY version')).toEqual(versions);

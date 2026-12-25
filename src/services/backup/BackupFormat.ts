@@ -2,8 +2,8 @@ import { isActivityDate } from '../activity/ActivityService';
 
 /** Format versions describe JSON contracts, independently of SQLite migrations. */
 export const BACKUP_VERSION = 1;
-export const BACKUP_SCHEMA_VERSION = 14;
-export const BACKUP_COMPATIBLE_SCHEMA_VERSIONS = [8, 9, 10, 11, 12, 13, 14] as const;
+export const BACKUP_SCHEMA_VERSION = 15;
+export const BACKUP_COMPATIBLE_SCHEMA_VERSIONS = [8, 9, 10, 11, 12, 13, 14, 15] as const;
 export const BACKUP_APP = 'expense-tracker-expo';
 export const MAX_BACKUP_BYTES = 25 * 1024 * 1024;
 // Parent-first; deletion reverses this order. Includes tombstones and archives.
@@ -93,6 +93,10 @@ export function parseBackup(text: string, columns: BackupColumns): Backup {
     const identities = new Set<string>();
     for (const raw of rows) {
       const row = object(raw);
+      if (table === 'person_entries' && Number(root.schemaVersion) < 15) {
+        if ('settlement_cash_minor' in row) invalid('legacy record has unsupported settlement metadata.');
+        row.settlement_cash_minor = null;
+      }
       if (legacyCurrency) {
         if ((table === 'budgets' || table === 'goals') && 'currency' in row) invalid('legacy record has unsupported currency metadata.');
         if (table === 'transactions' && 'destination_amount_minor' in row) invalid('legacy move has unsupported amount metadata.');

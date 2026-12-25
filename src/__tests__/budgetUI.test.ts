@@ -107,7 +107,7 @@ test('fresh plan has a visibly disabled inert previous arrow and browsing writes
   expect(renderer!.root.findAllByType(Text).some((node) => node.props.children === 'September 2026')).toBe(true);
 });
 
-test('total plan prefills by month, preserves a dirty amount during refresh, and keeps same-value USER adoption', async () => {
+test('total plan prefills by month, preserves a dirty amount during refresh, and disables redundant USER saves', async () => {
   await repo.saveBudget(db, { month_key: '2026-09', amount_minor: 7500000 });
   await repo.saveBudget(db, { month_key: '2026-08', amount_minor: 6000000 });
   await mockData.refresh();
@@ -115,8 +115,9 @@ test('total plan prefills by month, preserves a dirty amount during refresh, and
   const total = () => renderer!.root.findAllByType(TextField).find((field) => field.props.label === 'Edit Total Spending Plan')!;
   const save = () => renderer!.root.findAllByType(PrimaryButton).find((button) => button.props.title === 'Save Spending Plan')!;
   expect(total().props.value).toBe('75000');
-  expect(save().props.disabled).toBe(false);
+  expect(save().props.disabled).toBe(true);
   await act(async () => total().props.onChangeText('80000'));
+  expect(save().props.disabled).toBe(false);
   await act(async () => { await mockData.refresh(); renderer!.update(createElement(BudgetScreen)); });
   expect(total().props.value).toBe('80000');
   await act(async () => save().props.onPress());

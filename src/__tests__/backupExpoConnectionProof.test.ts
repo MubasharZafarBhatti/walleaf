@@ -53,7 +53,7 @@ let triggerSql: string;
 
 beforeEach(async () => {
   mockConnections.length = 0;
-  directory = mkdtempSync(join(tmpdir(), 'opencode', 'backup-expo-proof-'));
+  directory = mkdtempSync(join(tmpdir(), 'walleaf-backup-expo-proof-'));
   const path = join(directory, 'disposable.db');
   const native = new ExpoSQLite.NativeDatabase(path, {});
   main = mockConnections[0];

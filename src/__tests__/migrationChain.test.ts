@@ -41,9 +41,9 @@ beforeEach(() => {
 });
 afterEach(() => { expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]); sqlite.close(); });
 
-test('fresh 1–14 chain installs complete schema/protections and reopening changes no row or schema', async () => {
+test('fresh 1–15 chain installs complete schema/protections and reopening changes no row or schema', async () => {
   await openAppDatabase();
-  expect(sqlite.prepare('SELECT version FROM schema_migrations ORDER BY version').all()).toEqual(Array.from({ length: 14 }, (_, index) => ({ version: index + 1 })));
+  expect(sqlite.prepare('SELECT version FROM schema_migrations ORDER BY version').all()).toEqual(Array.from({ length: 15 }, (_, index) => ({ version: index + 1 })));
   expect(sqlite.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(row => row.name)).toEqual([...BACKUP_TABLES, 'schema_migrations'].sort());
   for (const sql of [migration11, migration12]) for (const match of sql.matchAll(/CREATE TRIGGER (\w+)/g)) expect(sqlite.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND name=?").get(match[1])).toEqual({ name: match[1] });
   for (const name of ['allocation_sources', 'allocation_targets']) expect(sqlite.prepare("SELECT name FROM sqlite_schema WHERE type='view' AND name=?").get(name)).toEqual({ name });
@@ -52,7 +52,7 @@ test('fresh 1–14 chain installs complete schema/protections and reopening chan
   const before = snapshot(); await openAppDatabase(); expect(snapshot()).toEqual(before);
 });
 
-test.each(Array.from({ length: 14 }, (_, index) => index + 1))('migration %i failure rolls back exact boundary; retry safely completes the immutable chain', async version => {
+test.each(Array.from({ length: 15 }, (_, index) => index + 1))('migration %i failure rolls back exact boundary; retry safely completes the immutable chain', async version => {
   failVersion = version;
   await expect(openAppDatabase()).rejects.toThrow(`Migration ${version} interrupted after DDL`);
   expect(snapshot()).toEqual(boundary);
@@ -60,7 +60,7 @@ test.each(Array.from({ length: 14 }, (_, index) => index + 1))('migration %i fai
   expect(oldVersions.map(row => row.version)).toEqual(Array.from({ length: version - 1 }, (_, index) => index + 1));
   failVersion = undefined; await openAppDatabase();
   expect(sqlite.prepare('SELECT * FROM schema_migrations WHERE version < ? ORDER BY version').all(version)).toEqual(oldVersions);
-  expect(sqlite.prepare('SELECT version FROM schema_migrations ORDER BY version').all()).toHaveLength(14);
+  expect(sqlite.prepare('SELECT version FROM schema_migrations ORDER BY version').all()).toHaveLength(15);
   if (version > 1) {
     const transactions = await repo.listTransactions(db);
     expect(transactions).toMatchObject([{ id: 'F-existing-expense', amount_minor: 12345, cash_effect_minor: null, occurred_on: '2026-09-01', created_at: '2026-09-01T00:00:00.000Z' }]);

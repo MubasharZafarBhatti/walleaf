@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from 'react';
-import { Animated, Pressable, StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { useMotion, feedback } from '../features/device';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Easing, Animated, Pressable, StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 
 /**
- * Pressable with a short Material-style press-in shrink and a soft spring back:
+ * Pressable with a short Material-style press-in shrink and an eased release:
  * a visual cue that the tap registered. Runs on the native driver, so it stays
  * smooth on low-end phones and costs no JS work per frame.
  *
@@ -20,14 +21,18 @@ export function PressableScale({
   ...props
 }: PressableProps & { children?: ReactNode; containerStyle?: StyleProp<ViewStyle>; scaleTo?: number }) {
   const [scale] = useState(() => new Animated.Value(1));
+  const enabled = useMotion();
+  useEffect(() => { if (!enabled) scale.setValue(1); }, [enabled, scale]);
   const animate = (toValue: number) => {
-    Animated.spring(scale, { toValue, useNativeDriver: true, speed: 40, bounciness: toValue === 1 ? 8 : 0 }).start();
+    if (!enabled) { scale.setValue(1); return; }
+    Animated.timing(scale, { toValue, useNativeDriver: true, duration: toValue === 1 ? 155 : 85, easing: Easing.out(Easing.cubic), isInteraction:false }).start();
   };
   return (
     <Animated.View style={[containerStyle, rippleClip(props), { transform: [{ scale }] }]}>
       <Pressable
         {...props}
-        onPressIn={(event) => { if (!props.disabled) animate(scaleTo); onPressIn?.(event); }}
+        android_ripple={enabled ? props.android_ripple : undefined}
+        onPressIn={(event) => { if (!props.disabled) { feedback(); animate(scaleTo); } onPressIn?.(event); }}
         onPressOut={(event) => { animate(1); onPressOut?.(event); }}
       >
         {children}

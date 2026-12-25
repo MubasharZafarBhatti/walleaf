@@ -353,7 +353,7 @@ test('migration 8 preserves all legacy schedule fields and financial history wit
   expect(after.map(({ recurrence_anchor_day: anchor, user_managed: managed, schedule_provenance: provenance, ...row }) => { expect(anchor).toBeNull(); expect(managed).toBe(0); expect(provenance).toBeNull(); return row; })).toEqual(before);
   expect(await repo.listTransactions(db)).toEqual(transactions.map((row) => ({ ...row, cash_effect_minor: null, destination_amount_minor: null })));
   expect(await repo.listSubscriptionPayments(db, sub.id)).toEqual([]);
-  expect((await db.getFirstAsync<{ v: number }>('SELECT MAX(version) v FROM schema_migrations;'))?.v).toBe(14);
+  expect((await db.getFirstAsync<{ v: number }>('SELECT MAX(version) v FROM schema_migrations;'))?.v).toBe(15);
 });
 
 test('failed additive migration rolls its columns and payment table back together', async () => {

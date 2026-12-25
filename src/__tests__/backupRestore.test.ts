@@ -12,6 +12,8 @@ import { BACKUP_TABLES, type Backup } from '../services/backup/BackupFormat';
 import { archiveGroup, buildGroupNetSettlement, readGroupSnapshot, reconcileAllocation, restoreGroup, saveGroupDetails, setAllocationUnrelated, settleGroup } from '../services/groups/GroupService';
 import { archiveAccount, listArchivedAccounts, restoreAccount } from '../services/accounts/AccountService';
 import { calculateAccountBalance } from '../services/finance/FinanceService';
+import { settlementAdjustments, adjustmentTotals } from '../services/insights/SettlementAdjustments';
+import { recordPeopleAction } from '../services/people/PersonService';
 import { calculatePersonBalance } from '../services/people/PeopleBalanceService';
 import { coordinateRestore } from '../services/backup/RestoreCoordinator';
 import { calculateSplit, type SplitMethod } from '../services/split/SplitService';
@@ -49,7 +51,7 @@ function adapter(sqlite: DatabaseSync, inject = false): AppDb {
   return result as unknown as AppDb;
 }
 beforeEach(async () => {
-  directory = mkdtempSync(join(tmpdir(), 'opencode', 'backup-integration-'));
+  directory = mkdtempSync(join(tmpdir(), 'walleaf-backup-integration-'));
   const path = join(directory, 'data.db');
   main = new DatabaseSync(path);
   db = adapter(main);
@@ -74,6 +76,18 @@ beforeEach(async () => {
   service = new BackupService({ now: clock, open: async (staging) => adapter(new DatabaseSync(staging ? ':memory:' : path, { enableForeignKeyConstraints: false }), !staging) });
 });
 afterEach(() => { main.close(); rmSync(directory, { recursive: true, force: true }); });
+
+test('opening a populated schema 15 without the new history indexes preserves all backup rows', async () => {
+  await db.execAsync('DROP INDEX idx_people_history_active; DROP INDEX idx_transactions_history_active;');
+  const before = await snapshotRows();
+  await openAppDatabase();
+  await openAppDatabase();
+  expect(await snapshotRows()).toEqual(before);
+  for (const [table, index] of [['person_entries','idx_people_history_active'],['transactions','idx_transactions_history_active']]) {
+    const plan = main.prepare('EXPLAIN QUERY PLAN SELECT * FROM ' + table + ' WHERE deleted_at IS NULL ORDER BY occurred_on DESC, created_at DESC').all();
+    expect(JSON.stringify(plan)).toContain(index);
+  }
+});
 
 async function modernFixture(method: SplitMethod = 'Exact', commonCostMinor = 2000, userPaid = 2000) {
   const ids = [];
@@ -273,13 +287,13 @@ test('schema-11 backup normalizes only missing cash fields and preserves all his
   expect(restored).toEqual(rows);
 });
 
-test.each([0, 7000])('confirmed offset plus %i real cash survives archive/backup/restore with exact metadata', async (cashMinor) => {
+test.each([[0, undefined], [7000, undefined], [7000, 6900]] as const)('confirmed offset plus %i cleared with cash override %s survives archive/backup/restore', async (cashMinor, settlementCashMinor) => {
   const personId = await repo.savePerson(db, 'Net backup person');
   const groupId = await saveGroupDetails(db, { name: 'Net backup group', personIds: [personId], includeSelf: false });
   for (const [selfPaid, share] of [[true, cashMinor ? 10000 : 3000], [false, 3000]] as const) await repo.saveSplit(db, { title: selfPaid ? 'Hotel' : 'Dinner', total_amount_minor: share * 2, category_id: 'cat_expense_food', account_id: 'account_cash_default', occurred_on: todayLocal(), group_id: groupId, payer_is_self: selfPaid, payer_person_id: selfPaid ? null : personId, shares: [{ name: 'You', isSelf: true, shareMinor: share }, { name: 'Net backup person', personId, isSelf: false, shareMinor: share }] });
   const snapshot = await readGroupSnapshot(db, groupId);
   const plan = buildGroupNetSettlement(snapshot.targets, personId, cashMinor);
-  await settleGroup(db, { requestId: 'net-backup-request', groupId, personId, accountId: cashMinor ? 'account_cash_default' : '', occurredOn: todayLocal(), targets: plan.targets, offsets: plan.offsets, nettingConfirmed: true, expectedRevision: snapshot.revision, expectedBalanceMinor: cashMinor, note: 'Explicit offset' });
+  await settleGroup(db, { requestId: 'net-backup-request', settlementCashMinor, groupId, personId, accountId: cashMinor ? 'account_cash_default' : '', occurredOn: todayLocal(), targets: plan.targets, offsets: plan.offsets, nettingConfirmed: true, expectedRevision: snapshot.revision, expectedBalanceMinor: cashMinor, note: 'Explicit offset' });
   await archiveGroup(db, groupId, snapshot.group.updated_at);
   const before = await readGroupSnapshot(db, groupId);
   const text = await service.export();
@@ -428,7 +442,7 @@ test('migration-10 failure rolls back the new column and migration record togeth
   insert.mockRestore();
   expect(await snapshot()).toEqual(before);
   await openAppDatabase();
-  expect(await db.getFirstAsync('SELECT MAX(version) version FROM schema_migrations')).toEqual({ version: 14 });
+  expect(await db.getFirstAsync('SELECT MAX(version) version FROM schema_migrations')).toEqual({ version: 15 });
 });
 async function snapshot() {
   return {
@@ -437,13 +451,49 @@ async function snapshot() {
   };
 }
 
+test('upgrade from 1.3 retains all domain rows and marks no historical payments as rounded', async () => {
+  const original = await snapshotRows();
+  await db.execAsync('ALTER TABLE person_entries DROP COLUMN settlement_cash_minor; DELETE FROM schema_migrations WHERE version = 15;');
+  await openAppDatabase();
+  expect(await snapshotRows()).toEqual(original);
+  expect(settlementAdjustments(await repo.listPersonEntries(db))).toHaveLength(0);
+});
+
+test('opening a populated 1.4 database and reading history leaves schema, rows and backup unchanged', async () => {
+  const personId = await repo.savePerson(db, 'Sample settlement');
+  const accountId = 'account_cash_default';
+  await recordPeopleAction(db, { personId, accountId, action: 'GIVE', amountMinor: 64250, expectedBalanceMinor: 0 });
+  await recordPeopleAction(db, { personId, accountId, action: 'BORROW', amountMinor: 64250, settlementCashMinor: 64000, expectedBalanceMinor: 64250 });
+  const before = await snapshot();
+  const text = await service.export();
+  await openAppDatabase();
+  const rows = settlementAdjustments(await repo.listPersonEntries(db));
+  expect(adjustmentTotals(rows)?.net).toBe(-250);
+  expect(await snapshot()).toEqual(before);
+  expect(await service.export()).toBe(text);
+  const previous = JSON.parse(text) as Backup;
+  previous.appVersion = '1.4.0';
+  await service.restore(JSON.stringify(previous), async () => {});
+  expect(JSON.parse(await service.export()).data.person_entries).toEqual(previous.data.person_entries);
+});
+
+test('v1.3 backups preserve People amounts without a cash override', async () => {
+  const current = JSON.parse(await service.export()) as Backup;
+  const legacy = JSON.parse(JSON.stringify(current)) as Backup;
+  legacy.schemaVersion = 14;
+  legacy.appVersion = '1.3.0';
+  for (const entry of legacy.data.person_entries) delete entry.settlement_cash_minor;
+  await service.restore(JSON.stringify(legacy), async () => {});
+  expect(JSON.parse(await service.export()).data.person_entries).toEqual(current.data.person_entries);
+});
+
 test('versioned deterministic JSON export includes every domain table and changes no row or schema', async () => {
   const before = await snapshot();
   const text = await service.export();
   expect(await service.export()).toBe(text);
   const backup: Backup = JSON.parse(text);
   expect(backup.backupVersion).toBe(1);
-  expect(backup.schemaVersion).toBe(14);
+  expect(backup.schemaVersion).toBe(15);
   expect(Object.keys(backup.data)).toEqual([...BACKUP_TABLES]);
   expect(backup.data.entry_allocations[0].amount_minor).toBe(25);
   expect(backup.data.planned_payment_occurrences).toHaveLength(2);
@@ -497,7 +547,7 @@ test.each([8, 9])('Backup Format 1 restores schema-%s with unknown legacy split 
   await service.restore(schema8, async () => {});
   expect((await repo.listAllPeople(db)).some((person) => person.name === 'Removed by compatible restore')).toBe(false);
   const restored = JSON.parse(await service.export()) as Backup;
-  expect(restored.schemaVersion).toBe(14);
+  expect(restored.schemaVersion).toBe(15);
   expect(restored.data.split_groups.every((row) => row.split_definition === null)).toBe(true);
 });
 

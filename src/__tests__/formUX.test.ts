@@ -293,13 +293,13 @@ test('inline discard protects closing a form and can reset its input', async () 
 test('success banner is nonblocking and its timer restarts for subsequent feedback', async () => {
   await act(async () => dialog.showSuccess('Expense saved'));
   expect(renderer.root.findByType(Modal).props.visible).toBe(false);
-  expect(renderer.root.findAllByType(Text).some((node) => node.props.children === 'Expense saved')).toBe(true);
+  expect(renderer.root.findAllByType(Text).some((node) => [node.props.children].flat().join('') === '✓ Expense saved')).toBe(true);
   await act(async () => jest.advanceTimersByTime(3000));
   await act(async () => dialog.showSuccess('Income saved'));
   await act(async () => jest.advanceTimersByTime(1000));
-  expect(renderer.root.findAllByType(Text).some((node) => node.props.children === 'Income saved')).toBe(true);
+  expect(renderer.root.findAllByType(Text).some((node) => [node.props.children].flat().join('') === '✓ Income saved')).toBe(true);
   await act(async () => jest.advanceTimersByTime(2500));
-  expect(renderer.root.findAllByType(Text).some((node) => node.props.children === 'Income saved')).toBe(false);
+  expect(renderer.root.findAllByType(Text).some((node) => [node.props.children].flat().join('') === '✓ Income saved')).toBe(false);
 });
 
 test.each([
