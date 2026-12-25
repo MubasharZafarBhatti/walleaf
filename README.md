@@ -1,15 +1,13 @@
-# Walleaf 2.0.0
+# Walleaf 2.0.1
 
-[Download Walleaf-2.0.0.apk](https://github.com/MubasharZafarBhatti/walleaf/releases/download/v2.0.0/Walleaf-2.0.0.apk)
+[Download Walleaf-2.0.1.apk](https://github.com/MubasharZafarBhatti/walleaf/releases/download/v2.0.1/Walleaf-2.0.1.apk)
 
-- Recent Activity repeated much of the Transactions tab. New installations now start with **Today’s Summary**, including the opening balance, spending by category and income when present. Saved Home choices carry over.
-- Added a transaction report for a selected date range so a total in Insights can be checked against individual entries.
-- Setup now asks for a currency and accounts. Choose a default account or select one for each transaction. New expenses and income require an explicit category.
-- Replaced the separate single-payer and multiple-payer modes with one payer list. Contribution fields appear when several people pay.
-- Moved account actions into the relevant account and grouped spending plan preferences with the plan.
+- The balance and daily spending could tell different stories on days with transfers or repayments. Added a daily cash-flow breakdown to show what moved in and out.
+- Fixed Home privacy after restarting the app. Tightened split validation and added checks to protect linked records when removing entries.
+- Adjusted layouts for small screens and larger system text.
 
-**Archived Android build 13.** For everyday use, install [Walleaf 2.0.5](https://github.com/MubasharZafarBhatti/walleaf/releases/tag/v2.0.5). Avoid downgrading an existing installation.
+**Archived Android build 14.** For everyday use, install [Walleaf 2.0.5](https://github.com/MubasharZafarBhatti/walleaf/releases/tag/v2.0.5). Avoid downgrading an existing installation.
 
 Only the signed APK was preserved for this build. The automatic source archives contain the release record. [View the final 2.0.5 source](https://github.com/MubasharZafarBhatti/walleaf/tree/v2.0.5).
 
-SHA-256 `096c3c91687a6dc11a01d578bad7ed5d15e2f2f453e795e56b5aa5d9d58ab57a`
+SHA-256 `a6d59efee964972b89cb2fef7990d191faff479b753fc37484f345a3bca8ce59`
