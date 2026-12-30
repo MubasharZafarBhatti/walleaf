@@ -2,7 +2,7 @@
 
 Walleaf is an offline expense tracker for Android. Track spending across accounts, split bills with friends and settle up when the cash paid differs from the amount owed. Your records stay on your phone unless you export them.
 
-Version 4.2.3 · Android build 32 · [Download the ARM64 APK](https://github.com/MubasharZafarBhatti/walleaf/releases/download/v4.2.3/Walleaf-4.2.3.apk) · [Change history](CHANGELOG.md)
+Version 2.4.3 · Android build 33 · [Download the ARM64 APK](https://github.com/MubasharZafarBhatti/walleaf/releases/download/v2.4.3/Walleaf-2.4.3.apk) · [Change history](CHANGELOG.md)
 
 ## Getting started
 

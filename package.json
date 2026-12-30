@@ -1,6 +1,6 @@
 {
   "name": "expense-tracker-expo",
-  "version": "4.2.3",
+  "version": "2.4.3",
   "main": "index.ts",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

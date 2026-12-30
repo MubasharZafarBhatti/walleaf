@@ -2,7 +2,7 @@
 
 [2.0.5](https://github.com/MubasharZafarBhatti/walleaf/releases/tag/v2.0.5) is the first public release since 1.3.0. The entries in between describe development builds. Their changes are included in 2.0.5.
 
-## 4.2.3 (Android build 32)
+## 2.4.3 (Android build 33)
 
 - Home now opens with Today’s Summary, Weekly spending and Smart summary. The weekly card and widget can switch between the last seven days and the current calendar week.
 - Home settings moved into Appearance. Choose Standard or Glass island navigation, preview all six themes and pin Add, Split or People on supported launchers. Weekly spending is the only widget.
