@@ -45,15 +45,15 @@ const shortNames: Record<string, string> = {
   limits: 'Budgets',
   goals: 'Goals',
   month: 'Month',
-  week: 'This week',
+  week: 'Weekly spending',
   safe: 'Available',
   calendar: 'Calendar',
-  insights: 'Insights',
+  insights: 'Smart summary',
   attention: 'Review',
   favourites: 'Favourites',
   payday: 'Payday',
   position: 'Snapshot',
-  today: 'Today',
+  today: 'Today’s summary',
   savings: 'Savings',
 };
 export function PanelSelector({
@@ -79,7 +79,8 @@ export function PanelSelector({
           onPress={() => select(id)}
           style={{
             flex: 1,
-            minHeight: 44,
+            minHeight: 48,
+            paddingHorizontal: 3,
             alignItems: 'center',
             justifyContent: 'center',
             borderRadius: 8,

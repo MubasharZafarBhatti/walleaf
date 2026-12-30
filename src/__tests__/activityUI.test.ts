@@ -1,6 +1,6 @@
 import { MoreScreen, SettingsScreen } from '../navigation/SettingsScreens';
 import { Segments } from '../components/Segments';
-import { PlanScreen, GlobalSearchScreen } from '../navigation/WorkspaceScreens';
+import { PlanScreen, SearchResults } from '../navigation/WorkspaceScreens';
 import { displayFullDate } from "../utils/date";
 import * as deviceSettings from '../features/device';
 import { act, createElement } from 'react';
@@ -24,7 +24,7 @@ let mockFocused = true;
 const tx = { id: 'tx', title: 'Dinner', type: 'EXPENSE', amount_minor: 1000, account_id: 'cash', category_id: 'food', occurred_on: '2026-09-12', updated_at: '2026-09-12T00:00:00.000Z', source: 'MANUAL' };
 const mockData = {
   db: { getFirstAsync: jest.fn(), getAllAsync: jest.fn() }, refresh: jest.fn(), setSetting: jest.fn(), transactions: [], entries: [],
-  accounts: [{ id: 'cash', name: 'Cash' }], categories: [{ id: 'food', name: 'Food' }], people: [{ id: 'ali', name: 'Ali' }], groups: [], budgets: [], settings: { currency: 'PKR', week_start: 'MONDAY', user_name: 'Mubashar' } as { currency: string; week_start: string; user_name: string; activity_sort_order?: string },
+  accounts: [{ id: 'cash', name: 'Cash' }], categories: [{ id: 'food', name: 'Food' }], people: [{ id: 'ali', name: 'Ali' }], groups: [] as {id:string;name:string}[], budgets: [], settings: { currency: 'PKR', week_start: 'MONDAY', user_name: 'Test User' } as { currency: string; week_start: string; user_name: string; activity_sort_order?: string },
 };
 jest.mock('@react-navigation/native', () => ({ DefaultTheme: { colors: {} }, NavigationContainer: 'NavigationContainer', useNavigation: () => mockNavigation, useIsFocused: () => mockFocused }));
 jest.mock('@react-navigation/material-top-tabs', () => ({ createMaterialTopTabNavigator: () => ({ Navigator: 'Tabs', Screen: 'Tab' }) }));
@@ -46,7 +46,7 @@ beforeEach(() => {
   jest.resetAllMocks();
   jest.spyOn(deviceSettings,'usePreferences').mockReturnValue({...deviceSettings.preferences(),homeSection:'recent'});
   mockFocused = true;
-  mockData.settings.user_name = 'Mubashar';
+  mockData.settings.user_name = 'Test User';
   delete mockData.settings.activity_sort_order;
   mockData.setSetting.mockResolvedValue(undefined);
   mockData.transactions = [];
@@ -422,7 +422,7 @@ test.each([
 ])('Home greeting at hour %s uses personalized %s copy', (hour, primary, secondary) => {
   const date = new Date(2026, 8, 12, Number(hour));
   expect(getHomeGreeting(date)).toBe(primary);
-  expect(getHomeGreetingCopy(date, '  Mubashar  ')).toEqual({ primary: `${primary}, Mubashar`, secondary });
+  expect(getHomeGreetingCopy(date, '  Test User  ')).toEqual({ primary: `${primary}, Test User`, secondary });
 });
 
 test('Home greeting safely omits punctuation when the stored name is unavailable', () => {
@@ -435,7 +435,7 @@ test('Home greeting safely omits punctuation when the stored name is unavailable
 test('Home uses the stored profile name and opens the existing detail for recent Activity', async () => {
   await act(async () => { renderer = create(createElement(HomeScreen, { navigation: mockNavigation })); });
   expect(text()).toContain('Good');
-  expect(text()).toContain('Mubashar');
+  expect(text()).toContain('Test User');
   expect(listActivity).toHaveBeenCalledWith(mockData.db, { type: 'ALL', range: 'ALL', limit: 5, order: 'DATE' });
   const recent = renderer!.root.findAllByType(ListRow).find((node) => node.props.title === 'Dinner')!;
   await act(async () => recent.props.onPress());
@@ -710,9 +710,9 @@ test('single balance opens accounts even when the shortcut and account name are 
 });
 
 test.each([['limits','Category budgets'],['month','Monthly summary'],['goals','Savings goals'],
-  ['week','This week'],
+  ['week','Last 7 days'],
   ['safe','Safe to spend'],['calendar','Financial calendar'],['payday','Payday countdown'],
-  ['attention','Needs attention'],['insights','Smart insights'],['position','Financial snapshot'],
+  ['attention','Needs attention'],['insights','Smart summary'],['position','Financial snapshot'],
   ['today','Today'],['favourites','Favourite expenses'],['savings','Savings opportunities']])('Home section %s replaces only the activity preview', async (homeSection, title) => {
   const prefs = jest.spyOn(deviceSettings,'usePreferences').mockReturnValue({...deviceSettings.preferences(),homeSection});
   try {
@@ -748,7 +748,7 @@ test('switching between three panels mounts only the selected content', async ()
 test('Today is available by default, includes prior activity in the opening balance and hides absent income',async()=>{
  const original=mockData.accounts;
  try{
-   expect(deviceSettings.preferences().homeSection).toBe('today,insights,favourites');
+   expect(deviceSettings.preferences().homeSection).toBe('today,week,insights');
    jest.spyOn(deviceSettings,'usePreferences').mockReturnValue({...deviceSettings.preferences(),homeSection:'today'});
    mockData.accounts=[{id:'cash',name:'Cash',currency:'PKR',opening_balance_minor:100000}] as any;
    Object.assign(mockData,{currentDateKey:'2026-09-12',transactions:[tx,{...tx,id:'other',occurred_on:'2026-09-11',amount_minor:5000}]});
@@ -810,9 +810,20 @@ test('Plan keeps Upcoming and Goals after moving Spending Plan to More', async()
   expect(mockNavigation.navigate).toHaveBeenCalledWith('Goals');
 });
 
+test('People search shows groups and people in one list and opens a group in place', async()=>{
+  mockData.groups=[{id:'trip',name:'Ali trip'}];
+  const close=jest.fn();
+  await act(async()=>{renderer=create(createElement(SearchResults,{navigation:mockNavigation,scope:'people',query:'ALI',close}))});
+  const rows=renderer!.root.findAllByType(ListRow);
+  expect(rows.map(row=>row.props.title)).toEqual(['Ali','Ali trip']);
+  await act(async()=>rows[1].props.onPress());
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('GroupDetail',{groupId:'trip'});
+  expect(listActivity).not.toHaveBeenCalled();
+});
+
 test('global search can open a person without posting a transaction',async()=>{
-  await act(async()=>{renderer=create(createElement(GlobalSearchScreen,{navigation:mockNavigation}))});
-  await act(async()=>renderer!.root.findByType(TextField).props.onChangeText('ALI'));
+  await act(async()=>{renderer=create(createElement(SearchResults,{navigation:mockNavigation,query:'ALI',close:jest.fn()}))});
   await act(async()=>renderer!.root.findAllByType(ListRow).find(r=>r.props.title==='Ali')!.props.onPress());
   expect(mockNavigation.navigate).toHaveBeenCalledWith('PersonDetail',{personId:'ali'});
 });

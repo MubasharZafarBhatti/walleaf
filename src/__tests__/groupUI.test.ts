@@ -94,21 +94,17 @@ async function earlierCash(amount = 500, type: 'RECEIVED_BACK' | 'BORROWED_FROM'
   return repo.savePersonEntry(db, { person_id: personId, type, amount_minor: amount, account_id: 'account_cash_default', title: 'Earlier payment', occurred_on: todayLocal() });
 }
 
-test('list search derives owed/settled statuses and archived toggle retains detail navigation', async () => {
+test('group list derives owed/settled statuses and archived toggle retains detail navigation', async () => {
   const empty = await saveGroupDetails(db, { name: 'Empty', personIds: [] });
   await render(GroupListPanel);
   expect(secondary('Show archived groups')).toBeUndefined();
-  let list = renderer!.root.findByType(FlatList);
+  const list = renderer!.root.findByType(FlatList);
   expect(list.props.data.map((s: any) => s.group.name)).toEqual(['Empty', 'Trip']);
-  await act(async () => renderer!.root.findByType(TextField).props.onChangeText('tri'));
-  list = renderer!.root.findByType(FlatList);
-  expect(list.props.data).toHaveLength(1);
-  const row = list.props.renderItem({ item: list.props.data[0] });
+  const row = list.props.renderItem({ item: list.props.data.find((s:any)=>s.group.id===groupId) });
   expect(row.props.subtitle).toContain('2 members');
   expect(row.props.subtitle).toContain('You are owed Rs. 10');
   await act(async () => row.props.onPress());
   expect(mockNavigation.navigate).toHaveBeenCalledWith('GroupDetail', { groupId });
-  await act(async () => renderer!.root.findByType(TextField).props.onChangeText(''));
   const emptyRow = renderer!.root.findByType(FlatList).props.data.find((s: any) => s.group.id === empty);
   expect(renderer!.root.findByType(FlatList).props.renderItem({ item: emptyRow }).props.subtitle).toContain('Settled');
   const snapshot = await readGroupSnapshot(db, groupId);

@@ -245,65 +245,56 @@ const tapBalance = async (id?:string) => {
   await act(async () => balanceButton(id)!.props.onPress());
 };
 
-test('People keeps settled contacts without a zero header or zero row amounts', async () => {
-  mockData.people = mockData.allPeople = [{ ...person, balance_minor: 0, balances:[{currency:'PKR',amountMinor:0}] }];
-  await render(PeopleScreen, {});
-  expect(balanceButton()).toBeUndefined();
-  const row = renderer!.root.findByType(ListRow);
+const amountLabel=()=>balanceButton('people-balance-amount')!.props.accessibilityLabel;
+test('Settled contacts keep a visible zero header and no row amounts',async()=>{
+  mockData.people=mockData.allPeople=[{...person,balance_minor:0}];
+  await render(PeopleScreen,{});
+  expect(amountLabel()).toBe('Net balance Rs. 0');
+  const row=renderer!.root.findByType(ListRow);
   expect(row.props.subtitle).toBe('Settled');
   expect(row.props.right).toBeUndefined();
+  await tapBalance('people-balance-amount');
+  expect(renderer!.root.findAllByType(ListRow)).toHaveLength(0);
+  await tapBalance();
+  expect(renderer!.root.findAllByType(ListRow)).toHaveLength(1);
 });
 
-test('one-direction header opens, dismisses and reopens with only non-zero balances', async () => {
-  await render(PeopleScreen, {});
-  expect(balanceButton()!.props.accessibilityLabel).toBe('You get back Rs. 3,000');
-  expect(balanceButton('people-filter-incoming')).toBeUndefined();
-  for (const dismiss of ['dismiss-people-balances', 'people-balance-toggle']) {
+test('Choosing the amount does not apply the filter. The amount and X filter and clear separately',async()=>{
+  const mixed={...person,balances:[{currency:'PKR',amountMinor:300000},{currency:'USD',amountMinor:-999}]};
+  mockData.people=mockData.allPeople=[mixed,{...person,id:'b',name:'Sara',balance_minor:-25125},{...person,id:'c',name:'Ahmed',balance_minor:0}];
+  await render(PeopleScreen,{});
+  const names=()=>renderer!.root.findAllByType(ListRow).map(row=>row.props.title);
+  for(const [key,caption,visible] of [
+    ['incoming','Owed to you Rs. 3,000',['Ali']],
+    ['outgoing','You owe Rs. 251.25',['Sara']],
+    ['net','Net balance Rs. 2,748.75',['Ali','Sara']],
+  ] as const){
     await tapBalance();
     expect(balanceButton()!.props.accessibilityState.expanded).toBe(true);
-    expect(balanceButton('people-filter-outgoing')).toBeUndefined();
-    const breakdown = balanceButton('people-filter-incoming')!;
-    expect(breakdown.findAllByType(Text).map(n=>n.props.children)).toContain('Ali');
-    await tapBalance(dismiss);
-    expect(balanceButton()!.props.accessibilityState.expanded).toBe(false);
+    await tapBalance('people-filter-'+key);
+    expect(amountLabel()).toBe(caption);
+    expect(names()).toHaveLength(3);
+    await tapBalance('people-balance-amount');
+    expect(names()).toEqual(visible);
+    expect(balanceButton()!.props.accessibilityLabel).toBe('Clear balance filter');
+    expect(renderer!.root.findAllByType(Text).map(n=>n.props.children)).not.toContain('- $9.99');
+    await tapBalance();
+    expect(names()).toHaveLength(3);
+    expect(amountLabel()).toBe(caption);
   }
 });
 
-test('the breakdown filters by direction in just the selected currency and clears when paid', async () => {
-  const mixed = { ...person, balances:[{currency:'PKR',amountMinor:300000},{currency:'USD',amountMinor:-999}] };
-  const second = {...person,id:'b',name:'Sara',balance_minor:-25125};
-  mockData.people = mockData.allPeople = [mixed,second,{...person,id:'c',name:'Ahmed',balance_minor:50000}];
-  await render(PeopleScreen, {});
-  expect(balanceButton()!.props.accessibilityLabel).toBe('You get back Rs. 3,500, You owe Rs. 251.25');
-  await tapBalance();
-  await tapBalance('people-filter-incoming');
-  const rows = () => renderer!.root.findAllByType(ListRow);
-  expect(rows().map(r=>r.props.title)).toEqual(['Ahmed','Ali']);
-  expect(rows()[1].props.subtitle).toBe('They owe you');
-  expect(renderer!.root.findAllByType(Text).map(n=>n.props.children)).not.toContain('- $9.99');
-  await act(async () => renderer!.root.findAllByProps({accessibilityLabel:'Clear balance filter'})[0].props.onPress());
-  expect(rows()).toHaveLength(3);
-  await tapBalance();
-  await tapBalance('people-filter-outgoing');
-  expect(rows().map(r=>r.props.title)).toEqual(['Sara']);
-  mockData.people = mockData.allPeople = [mixed,{...second,balance_minor:0}];
-  await act(async()=>renderer!.update(createElement(PeopleScreen,{navigation:mockNavigation,route:{params:{}}})));
-  expect(rows()).toHaveLength(2);
-  expect(balanceButton()!.props.accessibilityLabel).toBe('You get back Rs. 3,000');
-});
-
-test('outgoing-only header respects hidden amounts in labels and the breakdown', async () => {
-  const mask = jest.spyOn(preferences,'useAmountsHidden').mockReturnValue(true);
-  try {
-    mockData.people = mockData.allPeople = [{...person,balance_minor:-90000}];
+test('Hidden balances stay hidden in all three options and the accessible header',async()=>{
+  const mask=jest.spyOn(preferences,'useAmountsHidden').mockReturnValue(true);
+  try{
     await render(PeopleScreen,{});
-    expect(balanceButton()!.props.accessibilityLabel).toBe('You owe');
+    expect(amountLabel()).toBe('Net balance');
     await tapBalance();
-    expect(balanceButton('people-filter-incoming')).toBeUndefined();
-    const labels=balanceButton('people-filter-outgoing')!.findAllByType(Text).map(n=>n.props.children);
-    expect(labels).toContain('••••');
-    expect(labels).not.toContain('Rs. 900');
-  } finally { mask.mockRestore(); }
+    for(const key of ['net','incoming','outgoing']){
+      const labels=balanceButton('people-filter-'+key)!.findAllByType(Text).map(n=>n.props.children);
+      expect(labels).toContain('••••');
+    }
+  }finally{mask.mockRestore()}
 });
 
 test('one-shot People action uses an active Person ID, clears its route intent, and skips archived People', async () => {
@@ -338,7 +329,11 @@ test('Add person opens inline and a successful save dismisses and clears the for
   await act(async () => renderer!.root.findAllByType(PrimaryButton).find((node) => node.props.title === 'Save Person')!.props.onPress());
   expect(mockRepo.savePerson).toHaveBeenCalledWith(mockData.db, 'Sam');
   expect(mockData.refresh).toHaveBeenCalledTimes(1);
+  expect(renderer!.root.findAllByProps({ accessibilityLabel: 'Add person panel' })).toHaveLength(0);
+  await act(async () => renderer!.root.findByProps({ accessibilityLabel: 'Add person' }).props.onPress());
   expect(field('Person name').props.value).toBe('');
+  await act(async () => renderer!.root.findByProps({ accessibilityLabel: 'Close person form' }).props.onPress());
+  expect(renderer!.root.findAllByProps({ accessibilityLabel: 'Add person panel' })).toHaveLength(0);
   expect(dismiss).toHaveBeenCalled();
   dismiss.mockRestore();
 });

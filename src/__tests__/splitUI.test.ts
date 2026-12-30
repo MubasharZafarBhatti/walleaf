@@ -417,6 +417,7 @@ test('E38 payer picker is searchable/virtualized, uses stable IDs and Cancel/Bac
   await repo.savePerson(db,'Fifth');await repo.savePerson(db,'Sixth');
   await four(); await multiple(); await press(button('Select payers'));
   expect(checkbox('You (me)')).toBeTruthy();
+  await press(renderer!.root.findAllByProps({accessibilityLabel:'Search payers'}).find(n=>typeof n.props.onPress==='function')!);
   await act(async () => renderer!.root.findAllByType(TextInput).find(node => node.props.accessibilityLabel === 'Search payers')!.props.onChangeText('Atif'));
   const list = renderer!.root.findByType(FlatList); expect(list.props.data).toEqual([{ id: `PERSON:${atif}`, name: 'Atif' }]); expect(list.props.keyExtractor(list.props.data[0])).toBe(`PERSON:${atif}`);
   await press(checkbox('Atif')); await press(button('Cancel')); expect(picker('payers').props.selected).toContain(`PERSON:${atif}`);

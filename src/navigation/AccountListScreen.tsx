@@ -97,7 +97,7 @@ export function AccountsScreen({ navigation }: any) {
         <View style={{flex:1}}><SecondaryButton expanded={managing} title="Account settings" compact onPress={()=>setManaging(!managing)}/></View>
         <View style={{flex:1}}><PrimaryButton compact title="+ Add account" onPress={()=>{setManaging(false);setAdding(true)}}/></View>
       </View>
-      <Reveal open={managing} origin="left">
+      <Reveal lateral open={managing} origin="left">
         <BalanceLink open={() => navigation.navigate('HomeBalance')} />
         <Picker label="Default account" value={defaultId ?? 'ASK'} setValue={chooseDefault}
           rows={[['ASK','None · Ask every time'],...accounts.map(a=>[a.id,accountLabel(a),accountIcon(a.type)])]}/>

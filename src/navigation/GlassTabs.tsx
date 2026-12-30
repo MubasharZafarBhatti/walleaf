@@ -1,4 +1,11 @@
-import { useMemo, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import {
+  memo,
+  useMemo,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   Animated,
   Easing,
@@ -11,8 +18,14 @@ import type { MaterialTopTabBarProps } from '@react-navigation/material-top-tabs
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AdaptiveText as Text } from '../components/AdaptiveText';
-import { useMotion, useThemeName } from '../features/device';
-import { colors } from '../theme';
+import {
+  useMotion,
+  useNavigationStyle,
+  useThemeName,
+} from '../features/device';
+import { colors, tones } from '../theme';
+import { darkTheme } from '../theme/palettes';
+import { GlassLens } from './GlassLens';
 
 const icons = {
   Home: 'home',
@@ -21,7 +34,6 @@ const icons = {
   People: 'people',
   More: 'menu',
 } as const;
-const railHeight = 56;
 type Touch = {
   left: number;
   top: number;
@@ -34,12 +46,28 @@ type Props = MaterialTopTabBarProps & { swiping: boolean };
 function useTabGesture(
   { state, navigation, position, swiping }: Props,
   width: number,
+  railHeight: number,
 ) {
   const motion = useMotion();
   const count = state.routes.length;
   const cell = width / count;
   const [cursor] = useState(() => new Animated.Value(state.index));
   const [lift] = useState(() => new Animated.Value(0));
+  // Keep the pager, icon scales and glass lens attached to the same native nodes.
+  const [follow] = useState(
+    () => new Animated.Value(swiping && motion ? 1 : 0),
+  );
+  const page = useMemo(
+    () =>
+      Animated.add(
+        cursor,
+        Animated.multiply(follow, Animated.subtract(position, cursor)),
+      ),
+    [cursor, follow, position],
+  );
+  useLayoutEffect(() => {
+    follow.setValue(swiping && motion ? 1 : 0);
+  }, [follow, swiping, motion]);
   const finger = useRef<Touch | null>(null);
   const destination = useRef(state.index);
 
@@ -54,7 +82,8 @@ function useTabGesture(
       }
       Animated.timing(cursor, {
         toValue: index,
-        duration: Math.round(145 + 78 * Math.abs(index - from)),
+        duration: Math.round(165 + 55 * Math.abs(index - from)),
+        isInteraction: false,
         easing: Easing.inOut(Easing.sin),
         useNativeDriver: true,
       }).start();
@@ -91,7 +120,8 @@ function useTabGesture(
     else
       Animated.timing(lift, {
         toValue,
-        duration: down ? 110 : 190,
+        duration: down ? 95 : 150,
+        isInteraction: false,
         useNativeDriver: true,
       }).start();
   };
@@ -154,18 +184,82 @@ function useTabGesture(
     cell,
     lift,
     motion,
-    page: swiping && motion ? position : cursor,
+    page,
   };
 }
+
+// An index change only updates the old and new selection. The other
+// icons keep following the same native interpolation without re-rendering.
+const TabContent = memo(function TabContent({
+  name,
+  selected,
+  scale,
+  activeInk,
+  muted,
+}: {
+  name: string;
+  selected: boolean;
+  scale: Animated.AnimatedInterpolation<number>;
+  activeInk: string;
+  muted: string;
+}) {
+  const title = name === 'Transactions' ? 'Activity' : name;
+  const glyph = icons[name as keyof typeof icons];
+  return (
+    <>
+      <Animated.View
+        testID={'tab-icon-' + name}
+        style={{
+          transform: [{ scale: scale }],
+        }}
+      >
+        <Ionicons
+          name={
+            selected
+              ? glyph
+              : ((glyph + '-outline') as keyof typeof Ionicons.glyphMap)
+          }
+          color={selected ? activeInk : muted}
+          size={20}
+          allowFontScaling={false}
+        />
+      </Animated.View>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
+        maxFontSizeMultiplier={1.15}
+        style={{
+          color: selected ? activeInk : muted,
+          fontSize: 11,
+          fontWeight: '500',
+        }}
+      >
+        {title}
+      </Text>
+    </>
+  );
+});
 
 export function GlassTabs(props: Props) {
   const { state, navigation } = props;
   const insets = useSafeAreaInsets();
   const [width, measure] = useState(0);
-  useThemeName();
+  const navigationStyle = useNavigationStyle();
+  const theme = useThemeName();
+  const glass = navigationStyle === 'glass';
+  const dark = darkTheme(theme);
+  const railHeight = glass ? 48 : 56;
+  const activeInk = glass && !dark ? tones.onPrimaryContainer : colors.primary;
   const { handlers, select, cell, lift, motion, page } = useTabGesture(
     props,
     width,
+    railHeight,
+  );
+  const travel = useMemo(() => Animated.multiply(page, cell), [page, cell]);
+  const stretch = useMemo(
+    () => lift.interpolate({ inputRange: [0, 1], outputRange: [1, 1.2] }),
+    [lift],
   );
   // Preserve the animated nodes when React Navigation updates its active
   // route mid-flight. Keep labels stationary while icons follow the indicator.
@@ -180,8 +274,6 @@ export function GlassTabs(props: Props) {
           });
         return {
           scale: influence(1, 1.2),
-          outline: influence(1, 0),
-          filled: influence(0, 1),
         };
       }),
     [page, state.routes.length],
@@ -190,21 +282,42 @@ export function GlassTabs(props: Props) {
     <View
       style={{
         backgroundColor: colors.background,
-        paddingHorizontal: 8,
-        paddingBottom: insets.bottom + 4,
+        paddingHorizontal: glass ? 12 : 8,
+        paddingTop: glass ? 3 : 0,
+        paddingBottom: insets.bottom + (glass ? 5 : 4),
       }}
     >
       <View
-        style={{
-          borderTopColor: colors.border,
-          borderTopWidth: StyleSheet.hairlineWidth,
-        }}
+        style={
+          glass
+            ? {
+                backgroundColor: colors.surface,
+                borderRadius: 27,
+                borderWidth: 1,
+                borderColor: colors.border,
+                borderTopColor: dark ? '#ffffff40' : '#ffffff',
+                padding: 2,
+                elevation: 5,
+                shadowColor: dark ? '#000000' : colors.primary,
+              }
+            : {
+                borderTopColor: colors.border,
+                borderTopWidth: StyleSheet.hairlineWidth,
+              }
+        }
       >
         <View
           accessibilityRole="tablist"
           style={{ flexDirection: 'row', height: railHeight }}
         >
-          {width > 0 && (
+          {width > 0 && glass && (
+            <GlassLens
+              index={state.index}
+              {...{ cell, page, lift, motion }}
+              count={state.routes.length}
+            />
+          )}
+          {width > 0 && !glass && (
             <Animated.View
               testID="tab-indicator"
               pointerEvents="none"
@@ -212,7 +325,7 @@ export function GlassTabs(props: Props) {
                 position: 'absolute',
                 width: cell,
                 alignItems: 'center',
-                transform: [{ translateX: Animated.multiply(page, cell) }],
+                transform: [{ translateX: travel }],
               }}
             >
               <Animated.View
@@ -223,12 +336,7 @@ export function GlassTabs(props: Props) {
                   backgroundColor: colors.primary,
                   transform: [
                     {
-                      scaleX: motion
-                        ? lift.interpolate({
-                            inputRange: [0, 1],
-                            outputRange: [1, 1.25],
-                          })
-                        : 1,
+                      scaleX: motion ? stretch : 1,
                     },
                   ],
                 }}
@@ -237,7 +345,6 @@ export function GlassTabs(props: Props) {
           )}
           {state.routes.map((r, i) => {
             const title = r.name === 'Transactions' ? 'Activity' : r.name;
-            const glyph = icons[r.name as keyof typeof icons];
             const frame = iconFrames[i];
             return (
               <Pressable
@@ -256,49 +363,13 @@ export function GlassTabs(props: Props) {
                   gap: 2,
                 }}
               >
-                <Animated.View
-                  testID={'tab-icon-' + r.name}
-                  style={{
-                    transform: [{ scale: frame.scale }],
-                  }}
-                >
-                  <Animated.View style={{ opacity: frame.outline }}>
-                    <Ionicons
-                      name={
-                        (glyph + '-outline') as keyof typeof Ionicons.glyphMap
-                      }
-                      color={colors.muted}
-                      size={18}
-                      allowFontScaling={false}
-                    />
-                  </Animated.View>
-                  <Animated.View
-                    style={{
-                      ...StyleSheet.absoluteFill,
-                      opacity: frame.filled,
-                    }}
-                  >
-                    <Ionicons
-                      name={glyph}
-                      color={colors.primary}
-                      size={18}
-                      allowFontScaling={false}
-                    />
-                  </Animated.View>
-                </Animated.View>
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.8}
-                  maxFontSizeMultiplier={1.15}
-                  style={{
-                    color: i === state.index ? colors.primary : colors.muted,
-                    fontSize: 11,
-                    fontWeight: i === state.index ? '600' : '500',
-                  }}
-                >
-                  {title}
-                </Text>
+                <TabContent
+                  name={r.name}
+                  selected={i === state.index}
+                  scale={frame.scale}
+                  activeInk={activeInk}
+                  muted={colors.muted}
+                />
               </Pressable>
             );
           })}

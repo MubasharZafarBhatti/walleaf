@@ -750,7 +750,7 @@ export function GoalDetailScreen({ route, navigation }: any) {
                   />
                 </View>
                 <SecondaryButton
-                  title="Edit Goal"
+                  expanded={editing} title="Edit Goal"
                   disabled={form.saving}
                   onPress={openEdit}
                 />

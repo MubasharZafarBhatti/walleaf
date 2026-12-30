@@ -4,7 +4,7 @@ import { Animated, Modal, TextInput } from 'react-native';
 import { FormFocusContext } from '../components/KeyboardSafeScrollView';
 import { MemberPicker } from '../components/MemberPicker';
 import { PersonSummary, personHistoryLayout, personSnapOffset } from '../components/PersonSummary';
-import { PrimaryButton, SecondaryButton, TextField } from '../components/common';
+import { PrimaryButton, SecondaryButton } from '../components/common';
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
@@ -46,7 +46,9 @@ test('searchable member picker stages stable IDs, supports optional You, and dis
   const button = (title: string) => view.root.findAllByType(SecondaryButton).find((node) => node.props.title === title)!;
   const checkbox = (label: string) => view.root.findAll((node) => node.props.accessibilityRole === 'checkbox' && node.props.accessibilityLabel === label && !!node.props.onPress)[0];
   await act(async () => button('Add Member').props.onPress());
-  await act(async () => view.root.findAllByType(TextInput).find((node) => node.props.accessibilityLabel === 'Search members')!.props.onFocus({ nativeEvent: {} }));
+  const search=()=>view.root.findAllByProps({accessibilityLabel:'Search members'}).find(n=>n.props.onPress)!.props.onPress();
+  await act(async()=>search());
+  expect(view.root.findByType(TextInput).props.autoFocus).toBe(true);
   expect(parentFocus).not.toHaveBeenCalled();
   expect(checkbox('You (me)')).toBeUndefined();
   await act(async () => checkbox('Ali').props.onPress());
@@ -58,7 +60,8 @@ test('searchable member picker stages stable IDs, supports optional You, and dis
   expect(checkbox('You (me)').props.accessibilityState.checked).toBe(false);
   await act(async () => checkbox('You (me)').props.onPress());
   await act(async () => checkbox('You (me)').props.onPress());
-  await act(async () => view.root.findByType(TextField).props.onChangeText('Ali'));
+  await act(async()=>search());
+  await act(async () => view.root.findByType(TextInput).props.onChangeText('Ali'));
   expect(checkbox('You (me)')).toBeUndefined();
   await act(async () => checkbox('Ali').props.onPress());
   await act(async () => view.root.findByType(PrimaryButton).props.onPress());

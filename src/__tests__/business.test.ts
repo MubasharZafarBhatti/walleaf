@@ -262,7 +262,7 @@ describe('split', () => {
   test('10000 split between 7 people is exact', () => {
     const total = moneyToMinorUnits('10000');
     const names = [
-      'Mubashar',
+      'Test User',
       'Muazzam',
       'Mehroz',
       'Ammar',

@@ -1,6 +1,6 @@
 import { MotionView } from "../Motion";
 import { AdaptiveText as Text } from '../AdaptiveText';
-import { themedStyles , colors, radius, spacing, typography } from '../../theme';
+import { themedStyles, tones, colors, radius, spacing, typography } from '../../theme';
 import { motionAllowed } from '../../features/device';
 import {
   createContext,
@@ -128,7 +128,7 @@ export function AppDialogProvider({ children }: { children: ReactNode }) {
               {dialog?.message ? (
                 <Text style={styles.message}>{dialog.message}</Text>
               ) : null}
-              <View testID="sage-dialog-actions" style={[styles.actions, stacked && styles.actionsStacked]}>
+              <MotionView enter trigger={dialogEpoch} effect="rise" delay={45} testID="sage-dialog-actions" style={[styles.actions, stacked && styles.actionsStacked]}>
                 {actions.map((action) => (
                 <Pressable
                   key={action.text}
@@ -156,7 +156,7 @@ export function AppDialogProvider({ children }: { children: ReactNode }) {
                   </Text>
                 </Pressable>
                 ))}
-              </View>
+              </MotionView>
             </ScrollView>
           </MotionView>
         </View>
@@ -182,7 +182,7 @@ const styles = themedStyles(() => StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(38, 51, 45, 0.35)',
+    backgroundColor: tones.scrim,
     padding: spacing.xl,
   },
   card: {
@@ -218,7 +218,7 @@ const styles = themedStyles(() => StyleSheet.create({
     alignItems: 'stretch',
   },
   action: {
-    minHeight: 44,
+    minHeight: 48,
     minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',

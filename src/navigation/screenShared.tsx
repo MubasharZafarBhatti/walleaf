@@ -1,4 +1,5 @@
 import {
+  tones,
   themedStyles,
   colors,
   elevation,
@@ -249,7 +250,7 @@ export const styles = themedStyles(() =>
     overlay: {
       flex: 1,
       justifyContent: 'flex-end',
-      backgroundColor: '#00000055',
+      backgroundColor: tones.scrim,
       padding: spacing.lg,
     },
     sheet: { gap: spacing.sm },

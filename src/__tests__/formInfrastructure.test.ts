@@ -86,7 +86,8 @@ test('large choices use bounded searchable stable-ID selection; Android Back doe
   await act(async () => { view = create(createElement(Picker, { label: 'Person', rows, value: 'person-12', setValue: select })); });
   const open = () => view.root.findAll((node) => node.props.accessibilityLabel === 'Choose Person' && !!node.props.onPress)[0];
   await act(async () => open().props.onPress());
-  await act(async () => view.root.findAllByType(TextField).find((node) => node.props.accessibilityLabel === 'Search Person')!.props.onChangeText('Person 12'));
+  await act(async () => view.root.findAllByProps({accessibilityLabel:'Search Person'}).find(n=>n.props.onPress)!.props.onPress());
+  await act(async () => view.root.findAllByType(TextInput).find((node) => node.props.accessibilityLabel === 'Search Person')!.props.onChangeText('Person 12'));
   const list = view.root.findByType(FlatList);
   expect(list.props.data).toEqual([['person-12', 'Person 12']]);
   const row = list.props.renderItem({ item: list.props.data[0] });

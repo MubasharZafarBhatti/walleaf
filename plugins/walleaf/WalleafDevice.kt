@@ -44,18 +44,42 @@ class WalleafDevice(private val ctx: ReactApplicationContext) : ReactContextBase
             if (ctx.hasActiveReactInstance()) ctx.emitDeviceEvent("WalleafPower", ctx.saver())
         }
     }
+    private val themes = ThemeWaves()
+    @ReactMethod fun themeWave(x: Double, y: Double, accent: String, dark: Boolean, p: Promise) {
+        UiThreadUtil.runOnUiThread {
+            runCatching {
+                val root = ctx.currentActivity?.findViewById<View>(android.R.id.content) ?: return@runCatching
+                val density = root.resources.displayMetrics.density
+                themes.capture(root, x.toFloat() * density, y.toFloat() * density, accent.takeIf { it.isNotEmpty() }?.let { Color.parseColor(it) }, dark)
+            }
+            p.resolve(null)
+        }
+    }
     override fun initialize() {
+        ctx.addLifecycleEventListener(themes)
         super.initialize()
+        runCatching { LauncherShortcuts.publish(ctx) }
         ctx.registerComponentCallbacks(scaleListener)
         val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
         if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(power, filter, Context.RECEIVER_NOT_EXPORTED)
         else ctx.registerReceiver(power, filter)
     }
     override fun invalidate() {
+        ctx.removeLifecycleEventListener(themes)
+        UiThreadUtil.runOnUiThread { themes.clear() }
         ctx.unregisterComponentCallbacks(scaleListener)
         runCatching { ctx.unregisterReceiver(power) }
         super.invalidate()
     }
+    @ReactMethod fun pinShortcut(id: String, p: Promise) {
+        UiThreadUtil.runOnUiThread {
+            p.resolve(runCatching {
+                val host = ctx.currentActivity ?: return@runCatching false
+                !host.isFinishing && !host.isDestroyed && LauncherShortcuts.pin(host, id)
+            }.getOrDefault(false))
+        }
+    }
+
     @ReactMethod fun shortcut(p: Promise) {
         UiThreadUtil.runOnUiThread {
             val intent = ctx.currentActivity?.intent
@@ -76,12 +100,17 @@ class WalleafDevice(private val ctx: ReactApplicationContext) : ReactContextBase
             .onFailure { p.reject("WIDGET", "Could not refresh weekly spending.") }
     }
     @ReactMethod fun pinWeek(p: Promise) {
-        val requested = runCatching {
-            val manager = AppWidgetManager.getInstance(ctx)
-            Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported &&
-                manager.requestPinAppWidget(ComponentName(ctx, WeekWidget::class.java), null, null)
-        }.getOrDefault(false)
-        p.resolve(requested)
+        UiThreadUtil.runOnUiThread {
+            val requested = runCatching {
+                val activity = ctx.currentActivity ?: return@runCatching false
+                val manager = AppWidgetManager.getInstance(activity)
+                !activity.isFinishing && !activity.isDestroyed &&
+                    Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported &&
+                    manager.requestPinAppWidget(ComponentName(activity, WeekWidget::class.java), null, null)
+            }.getOrDefault(false)
+            // The launcher may accept a request without ever placing the widget.
+            p.resolve(requested)
+        }
     }
     @ReactMethod fun save(key: String, value: String, p: Promise) {
         if (key == "lock" && value == "yes" && !ctx.getSystemService(KeyguardManager::class.java).isDeviceSecure) {
@@ -92,14 +121,7 @@ class WalleafDevice(private val ctx: ReactApplicationContext) : ReactContextBase
             p.reject("SAVE", "Could not save preference.")
             return
         }
-        if (key == "theme") {
-            runCatching {
-                WeekWidget.refresh(ctx)
-                val manager = AppWidgetManager.getInstance(ctx)
-                val ids = manager.getAppWidgetIds(ComponentName(ctx, WalleafWidget::class.java))
-                WalleafWidget().onUpdate(ctx, manager, ids)
-            }
-        }
+        if (key == "theme") runCatching { WeekWidget.refresh(ctx) }
         if ((key == "lock" || key == "masked") && value == "yes") {
             runCatching { WeekWidget.update(ctx, "") }
         }

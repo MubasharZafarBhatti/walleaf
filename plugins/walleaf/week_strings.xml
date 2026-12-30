@@ -1,4 +1,5 @@
 <resources>
+    <string name="rolling_week_title">Last 7 days</string>
     <string name="week_title">This week</string>
     <string name="week_description">Weekly spending and daily totals in your main currency</string>
 </resources>

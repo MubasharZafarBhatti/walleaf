@@ -3,8 +3,8 @@
 #
 #   powershell -ExecutionPolicy Bypass -File .\scripts\build-and-push.ps1
 #
-# Default: the shareable production app "Walleaf" (com.mubashar.expensetracker), 32-bit + 64-bit ARM
-# so Android 7+ budget phones can install it, saved on the phone as Downloads\Walleaf.apk.
+# Default: the shareable production app "Walleaf" (com.mubashar.expensetracker), 64-bit ARM
+# saved on the phone as Downloads\Walleaf.apk.
 #   -BuildOnly   save a versioned APK in release without connecting to a phone
 #   -Dev          build the side-by-side test app "Walleaf Dev" instead (Downloads\WalleafDev.apk)
 #   -Bundle       build the Play Store bundle (.aab) instead of an APK; it is not pushed to the phone
@@ -38,7 +38,11 @@ function Notify([string]$title, [string]$text, [bool]$ok) {
 Set-Location $root
 $env:EXPO_PUBLIC_BUILD_VARIANT = $variant
 $env:NODE_ENV = "production"
-$env:JAVA_HOME = "$env:USERPROFILE\.gradle\jdks\eclipse_adoptium-17-amd64-windows.2"
+if (!$env:JAVA_HOME) {
+  $cachedJdk = "$env:USERPROFILE\.gradle\jdks\eclipse_adoptium-17-amd64-windows.2"
+  if (!(Test-Path -LiteralPath "$cachedJdk\bin\java.exe")) { throw "Set JAVA_HOME to your JDK 17 installation." }
+  $env:JAVA_HOME = $cachedJdk
+}
 $env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
 
 # The android folder is generated for one identity at a time; regenerate it when switching.
@@ -65,7 +69,14 @@ if (-not ((Test-Path $gradleProps) -and (Select-String -Path $gradleProps -Patte
 # Reusing the warm JDK 17 daemon saves ~20 s; a daemon on another Java is never reused.
 if ($StopDaemons) { & "$root\android\gradlew.bat" -p "$root\android" --stop }
 $task = if ($Bundle) { ":app:bundleRelease" } else { ":app:assembleRelease" }
-& "$root\android\gradlew.bat" -p "$root\android" $task "-PreactNativeArchitectures=armeabi-v7a,arm64-v8a"
+# Ship the local APK for modern ARM devices. Play bundles retain per-device splits.
+$architectures = if ($Bundle -or $Dev) { "armeabi-v7a,arm64-v8a" } else { "arm64-v8a" }
+$releaseFlags = @()
+if (!$Dev) {
+  $releaseFlags = @("-Pandroid.enableMinifyInReleaseBuilds=true", "-Pandroid.enableShrinkResourcesInReleaseBuilds=true")
+  if (!$Bundle) { $releaseFlags += "-Pexpo.useLegacyPackaging=true" }
+}
+& "$root\android\gradlew.bat" -p "$root\android" $task "-PreactNativeArchitectures=$architectures" @releaseFlags
 if ($LASTEXITCODE -ne 0) { Notify "Walleaf" "Build FAILED. See the PowerShell window." $false; exit 1 }
 
 if ($Bundle) {

@@ -170,7 +170,7 @@ export function SubscriptionDetailScreen({ route, navigation }: any) {
     </Reveal>
     {!editor && <>
       {sub.status === 'ACTIVE' && due.status !== 'ENDED' ? <PrimaryButton title="Mark Paid" onPress={paid} saving={actions.saving} /> : null}
-      {canTrack ? <SecondaryButton title="Edit" onPress={() => { reminderWarning.reset(); setEditor({ original: sub, draft: draftFor(sub) }); }} disabled={actions.saving} /> : null}
+      {canTrack ? <SecondaryButton expanded={!!editor} title="Edit" onPress={() => { reminderWarning.reset(); setEditor({ original: sub, draft: draftFor(sub) }); }} disabled={actions.saving} /> : null}
       {sub.status === 'ACTIVE' ? <SecondaryButton title="Pause" onPress={() => status('PAUSED')} disabled={actions.saving} /> : null}
       {sub.status === 'PAUSED' ? <SecondaryButton title="Resume" onPress={() => status('ACTIVE')} disabled={actions.saving} /> : null}
       {canTrack ? <SecondaryButton title="Cancel Tracking" onPress={() => status('CANCELLED')} disabled={actions.saving} /> : null}

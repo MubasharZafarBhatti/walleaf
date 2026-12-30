@@ -1,13 +1,14 @@
-import { maskAmounts, AdaptiveText as Text, useDisplayScale } from './AdaptiveText';
+import { Disclosure, MorphText } from './Transitions';
+import { maskAmounts, AdaptiveText as Text, useDisplayMetrics } from './AdaptiveText';
 import { themedStyles , colors, elevation, radius, spacing, tones, typography } from '../theme';
+import { Popup, usePopup } from './Popup';
 import { MotionView, useTravel } from "./Motion";
 import { Animated } from "react-native";
 import { motionAllowed, useAmountsHidden } from '../features/device';
 import { Ionicons } from '@expo/vector-icons';
-import { createContext, forwardRef, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, forwardRef, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -159,8 +160,7 @@ export function AppHeader({
   /** Optional extra explanation behind an (i) tip, instead of a paragraph under the title. */
   info?: string;
 }) {
-  const {width}=useWindowDimensions();
-  const fontScale=useDisplayScale();
+  const {width, fontScale} = useDisplayMetrics();
   const short=title.length<=24 && fontScale<=1.15 && width>=350;
   return (
     <View style={styles.header}>
@@ -222,7 +222,7 @@ export function PrimaryButton({
         android_ripple={{ color: colors.secondary }}
         style={({ pressed }) => [styles.primaryButton, compact && { paddingHorizontal: spacing.sm }, (disabled || saving) && styles.disabledButton, pressed && { opacity: 0.8 }]}
       >
-        <Text style={[styles.primaryButtonText, (disabled || saving) && styles.disabledLabel]}>{saving ? 'Saving...' : title}</Text>
+        <MorphText style={[styles.primaryButtonText, (disabled || saving) && styles.disabledLabel]}>{saving ? 'Saving...' : title}</MorphText>
       </PressableScale>
     </View>
   );
@@ -259,12 +259,11 @@ export function SecondaryButton({
         android_ripple={{ color: tones.pressed }}
         style={({ pressed }) => [styles.secondaryButton, expanded && styles.expandedControl, compact && { paddingHorizontal: icon ? spacing.md : spacing.sm }, disabled && styles.disabledButton, pressed && { backgroundColor: tones.pressed }]}
       >
-        {icon ? (
-          <View style={styles.secondaryButtonRow}>
-            <Ionicons name={icon} size={18} color={disabled ? colors.muted : colors.primary} />
-            <Text numberOfLines={2} style={[styles.secondaryButtonText, disabled && styles.disabledLabel, {flexShrink:1}]}>{title}</Text>
-          </View>
-        ) : <Text style={[styles.secondaryButtonText,destructive && {color:colors.negative}, disabled && styles.disabledLabel]}>{title}</Text>}
+        <View style={styles.secondaryButtonRow}>
+          {icon && <Ionicons name={icon} size={18} color={disabled ? colors.muted : colors.primary} />}
+          <MorphText numberOfLines={2} style={[styles.secondaryButtonText,destructive && {color:colors.negative}, disabled && styles.disabledLabel]}>{title}</MorphText>
+          {expanded !== undefined && <Disclosure open={expanded}/>}
+        </View>
       </PressableScale>
     </View>
   );
@@ -378,6 +377,15 @@ export function DateField({
   );
 }
 
+// Hermes can otherwise build an ICU formatter for every visible day.
+let dayFormat: Intl.DateTimeFormat | undefined;
+function accessibleDate(date: Date) {
+  dayFormat ??= new Intl.DateTimeFormat(undefined, {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  });
+  return dayFormat.format(date);
+}
+
 function CalendarDateField({
   label,
   info,
@@ -406,7 +414,16 @@ function CalendarDateField({
     maxCalendarPageWidth,
     width - spacing.md * 2 - spacing.lg * 2,
   );
+  const { ref: popupRef, dismiss: dismissPopup } = usePopup();
   const [open, setOpen] = useState(false);
+  const [neighbors, setNeighbors] = useState(false);
+  function dismissCalendar(next?: string) {
+    dismissPopup(() => {
+      setOpen(false);
+      setNeighbors(false);
+      if (next !== undefined) onChangeText?.(next);
+    });
+  }
   const [baseDate, setBaseDate] = useState(() => getViewDate(value));
   const [monthIndex, setMonthIndex] = useState(calendarMonthRange);
   const calendarScrollRef = useRef<ScrollView>(null);
@@ -414,7 +431,10 @@ function CalendarDateField({
   const displayValue = empty ? optionalDate : getInputDate(value);
   const selectedDateKey = empty ? null : inputDateToDateKey(displayValue);
   const todayDateKey = todayLocal();
-  const calendarMonths = open ? getCalendarMonths(baseDate, allowFuture, allowPast) : [];
+  const calendarMonths = useMemo(
+    () => open ? getCalendarMonths(baseDate, allowFuture, allowPast) : [],
+    [open, baseDate, allowFuture, allowPast],
+  );
   const viewDate = calendarMonths[monthIndex] ?? baseDate;
   const nextMonth = calendarMonths[monthIndex + 1];
   const previousMonthDisabled = monthIndex <= 0;
@@ -424,14 +444,16 @@ function CalendarDateField({
       !!nextMonth &&
       toDateKey(nextMonth) > todayDateKey.slice(0, 7) + '-01');
 
+  // Page slots keep their width. Only the visible month mounts on entry.
+  // Prepare the adjacent slots on touch-down, before the swipe threshold.
+  // Merely opening or dismissing the picker never constructs offscreen days.
+  const [initialOffset, setInitialOffset] = useState({ x: 0, y: 0 });
+  const lastWidth = useRef(calendarPageWidth);
   useEffect(() => {
-    if (!open) return;
-    requestAnimationFrame(() => {
-      calendarScrollRef.current?.scrollTo({
-        x: calendarPageWidth * monthIndex,
-        animated: false,
-      });
-    });
+    if (open && lastWidth.current !== calendarPageWidth) {
+      calendarScrollRef.current?.scrollTo({ x: calendarPageWidth * monthIndex, animated: false });
+    }
+    lastWidth.current = calendarPageWidth;
   }, [calendarPageWidth, monthIndex, open]);
 
   function openCalendar() {
@@ -446,11 +468,14 @@ function CalendarDateField({
     );
     const nextMonths = getCalendarMonths(nextBaseDateMonth, allowFuture, allowPast);
     setBaseDate(nextBaseDateMonth);
-    setMonthIndex(getBaseMonthIndex(nextMonths, nextBaseDateMonth));
+    const index = getBaseMonthIndex(nextMonths, nextBaseDateMonth);
+    setInitialOffset({ x: index * calendarPageWidth, y: 0 });
+    setMonthIndex(index);
     setOpen(true);
   }
 
   function moveMonth(offset: number) {
+    setNeighbors(true);
     const nextIndex = Math.max(
       0,
       Math.min(calendarMonths.length - 1, monthIndex + offset),
@@ -487,20 +512,21 @@ function CalendarDateField({
           const selected = dateKey === selectedDateKey;
           const isToday = dateKey === todayDateKey;
           const blocked = (!allowFuture && dateKey > todayDateKey) || (!allowPast && !!dateKey && dateKey < todayDateKey);
-          const dateLabel = date?.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-          if (!date || blocked) {
+          const dateLabel = date ? accessibleDate(date) : undefined;
+          if (!date) return <View key={index} style={styles.calendarCell} />;
+          if (blocked) {
             // Plain views, never touch handlers: a swipe that starts here must
             // reach the month pager (see the card note below).
             return (
               <View
                 key={`${dateKey}-${index}`}
                 style={styles.calendarCell}
-                accessible={!!date}
-                accessibilityLabel={date ? `${dateLabel}, not available` : undefined}
-                accessibilityState={date ? { disabled: true } : undefined}
+                accessible
+                accessibilityLabel={`${dateLabel}, not available`}
+                accessibilityState={{ disabled: true }}
               >
                 <Text style={[styles.calendarDayText, styles.calendarDayTextDisabled]}>
-                  {date?.getDate() ?? ''}
+                  {date.getDate()}
                 </Text>
               </View>
             );
@@ -512,6 +538,7 @@ function CalendarDateField({
                 accessibilityRole="button"
                 accessibilityLabel={isToday ? `${dateLabel}, today` : dateLabel}
                 accessibilityState={{ selected }}
+                hitSlop={2}
                 onPress={() => selectDate(date)}
                 style={({ pressed }) => [
                   styles.calendarDay,
@@ -538,8 +565,7 @@ function CalendarDateField({
   }
 
   function selectDate(date: Date) {
-    onChangeText?.(dateKeyToInputDate(toDateKey(date)));
-    setOpen(false);
+    dismissCalendar(dateKeyToInputDate(toDateKey(date)));
   }
 
   return (
@@ -550,18 +576,13 @@ function CalendarDateField({
         accessibilityLabel={`Change ${label ?? 'date'}`}
         disabled={disabled}
         onPress={openCalendar}
-        style={[styles.input, styles.dateInput, disabled && styles.disabled]}
+        style={({ pressed }) => [styles.input, styles.dateInput, disabled && styles.disabled, pressed && { backgroundColor: tones.pressed }]}
       >
         <Text style={empty ? styles.dateInputEmpty : styles.dateInputText}>{displayValue}</Text>
         <Text style={styles.dateInputHint}>{empty ? 'Tap to choose' : 'Tap to change'}</Text>
       </Pressable>
       {open ? (
-        <Modal
-          transparent
-          visible
-          animationType={!motionAllowed() ? 'none' : 'fade'}
-          onRequestClose={() => setOpen(false)}
-        >
+        <Popup ref={popupRef} onRequestClose={() => dismissCalendar()}>
           <View style={styles.calendarOverlay}>
             {/* The backdrop is a sibling behind the card, not its parent. A
                 pressable card would take over any touch that starts on a
@@ -569,18 +590,21 @@ function CalendarDateField({
             <Pressable
               accessibilityLabel="Close calendar"
               style={StyleSheet.absoluteFill}
-              onPress={() => setOpen(false)}
+              onPress={() => dismissCalendar()}
             />
+            <MotionView enter effect="pop" pointerEvents="box-none" style={{flexShrink:1}}>
             <ScrollView style={[styles.calendarCard,{maxHeight:Math.max(144,height-70)}]} contentContainerStyle={{padding:spacing.lg}} nestedScrollEnabled>
               <View style={styles.calendarHeader}>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Previous month"
                   disabled={previousMonthDisabled}
+                  onPressIn={() => setNeighbors(true)}
                   onPress={() => moveMonth(-1)}
-                  style={[
+                  style={({ pressed }) => [
                     styles.calendarNavButton,
                     previousMonthDisabled && styles.calendarNavButtonDisabled,
+                    pressed && { backgroundColor: tones.pressed },
                   ]}
                 >
                   <Ionicons
@@ -601,10 +625,12 @@ function CalendarDateField({
                   accessibilityRole="button"
                   accessibilityLabel="Next month"
                   disabled={nextMonthDisabled}
+                  onPressIn={() => setNeighbors(true)}
                   onPress={() => moveMonth(1)}
-                  style={[
+                  style={({ pressed }) => [
                     styles.calendarNavButton,
                     nextMonthDisabled && styles.calendarNavButtonDisabled,
+                    pressed && { backgroundColor: tones.pressed },
                   ]}
                 >
                   <Ionicons
@@ -616,6 +642,9 @@ function CalendarDateField({
               </View>
               <ScrollView
                 ref={calendarScrollRef}
+                contentOffset={initialOffset}
+                onTouchStart={() => setNeighbors(true)}
+                onScrollBeginDrag={() => setNeighbors(true)}
                 horizontal
                 pagingEnabled
                 disableIntervalMomentum
@@ -631,7 +660,7 @@ function CalendarDateField({
                 style={[styles.calendarPager, { width: calendarPageWidth }]}
                 contentContainerStyle={styles.calendarPagerContent}
               >
-                {calendarMonths.map((month) => (
+                {calendarMonths.map((month, index) => (
                   <View
                     key={`${month.getFullYear()}-${month.getMonth()}`}
                     style={[
@@ -639,7 +668,9 @@ function CalendarDateField({
                       { width: calendarPageWidth },
                     ]}
                   >
-                    {renderMonthGrid(month)}
+                    {Math.abs(index - monthIndex) <= (neighbors ? 1 : 0)
+                      ? renderMonthGrid(month)
+                      : null}
                   </View>
                 ))}
               </ScrollView>
@@ -650,16 +681,17 @@ function CalendarDateField({
                 />
                 {optionalDate && value ? <SecondaryButton
                   title="Clear"
-                  onPress={() => { onChangeText?.(''); setOpen(false); }}
+                  onPress={() => dismissCalendar('')}
                 /> : null}
                 <SecondaryButton
                   title="Cancel"
-                  onPress={() => setOpen(false)}
+                  onPress={() => dismissCalendar()}
                 />
               </View>
             </ScrollView>
+            </MotionView>
           </View>
-        </Modal>
+        </Popup>
       ) : null}
     </View>
   );
@@ -687,13 +719,13 @@ export function EmptyState({
 
 /** `over` turns the fill amber, e.g. when spending has gone past its plan. */
 export function ProgressBar({ value, over = false }: { value: number; over?: boolean }) {
-  const fraction=useTravel(Math.max(0,Math.min(100,value)),240,false);
+  const fraction = useTravel(Math.max(0, Math.min(100, value)) / 100, 200);
   return (
     <View accessibilityRole="progressbar" accessibilityValue={{min:0,max:100,now:Math.min(100,Math.max(0,value))}} style={styles.progressTrack}>
       <Animated.View
         style={[
           styles.progressFill,
-          {width:fraction.interpolate({inputRange:[0,100],outputRange:['0%','100%']}),borderRadius:radius.pill},
+          {width:'100%',transformOrigin:'left center',transform:[{scaleX:fraction}],borderRadius:radius.pill},
           over ? { backgroundColor: colors.warning } : null,
         ]}
       />
@@ -738,7 +770,7 @@ export function RowIcon({ name, tone, color: customColor }: { name: IconName; to
   // A custom colour (a chart legend) fills the circle so it matches its slice exactly;
   // the icon switches to dark or white for contrast.
   const color = customColor ? (isLightColor(customColor) ? '#16231B' : '#FFFFFF') : tone === 'negative' ? colors.negative : tone === 'positive' ? colors.positive : colors.muted;
-  return <View style={[styles.rowIcon, { backgroundColor: customColor ?? 'transparent', width: customColor ? 32 : 20 }]}><Ionicons name={name} size={20} allowFontScaling={false} color={color} /></View>;
+  return <View accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.rowIcon, { backgroundColor: customColor ?? 'transparent', width: customColor ? 32 : 20 }]}><Ionicons name={name} size={20} allowFontScaling={false} color={color} /></View>;
 }
 
 export function ListRow({
@@ -777,8 +809,7 @@ export function ListRow({
   checked?: boolean;
   expanded?:boolean;
 }) {
-  const {width}=useWindowDimensions();
-  const fontScale=useDisplayScale();
+  const {width, fontScale} = useDisplayMetrics();
   const hidden=useAmountsHidden();
   const isSwitch = checked !== undefined;
   if (isSwitch) right = <ToggleIndicator checked={checked} disabled={!onPress} />;
@@ -806,6 +837,7 @@ export function ListRow({
           <Text numberOfLines={isSwitch?undefined:stack?Math.max(2,titleLines):titleLines} style={styles.body}>{title}</Text>
           {subtitle ? <Text numberOfLines={preview ? 1 : 2} style={styles.muted}>{subtitle}</Text> : null}
         </View>
+        {expanded !== undefined && <Disclosure open={expanded}/>}
         {right ? <View style={{maxWidth:stack?'100%':'55%',width:stack?'100%':undefined,alignItems:'flex-end'}}>{right}</View> : null}
       </PressableScale>
     );
@@ -817,6 +849,7 @@ export function ListRow({
       accessibilityLabel={onPress ? (hidden?maskAmounts(title):title) : undefined}
       accessibilityState={{ disabled: !onPress, checked, expanded }}
       disabled={!onPress}
+      android_ripple={motionAllowed() ? { color: tones.pressed } : undefined}
       style={[styles.row, expanded && styles.expandedControl, stack && {flexWrap:'wrap'}, preview && { minHeight: 48, paddingVertical: verticalPadding ?? spacing.md }]}
     >
       {icon ? <RowIcon name={icon} tone={iconTone} color={iconColor} /> : null}
@@ -824,6 +857,7 @@ export function ListRow({
         <Text numberOfLines={preview ? 1 : undefined} style={styles.body}>{title}</Text>
         {subtitle ? <Text numberOfLines={preview ? 1 : undefined} style={styles.muted}>{subtitle}</Text> : null}
       </View>
+      {expanded !== undefined && <Disclosure open={expanded}/>}
       {right ? <View style={{maxWidth:stack?'100%':'58%',width:stack?'100%':undefined,alignItems:'flex-end'}}>{right}</View> : null}
     </Pressable>
   );
@@ -968,7 +1002,7 @@ const styles = themedStyles(() => StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     // Same Sage-tinted scrim as the app's dialogs.
-    backgroundColor: 'rgba(38, 51, 45, 0.35)',
+    backgroundColor: tones.scrim,
     padding: spacing.md,
   },
   calendarCard: {
@@ -996,9 +1030,9 @@ const styles = themedStyles(() => StyleSheet.create({
     textAlign: 'center',
   },
   calendarNavButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: tones.primaryContainer,
@@ -1045,9 +1079,9 @@ const styles = themedStyles(() => StyleSheet.create({
   },
   calendarDay: {
     width: '98%',
-    maxWidth: 40,
-    height: 40,
-    borderRadius: 20,
+    maxWidth: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1064,13 +1098,14 @@ const styles = themedStyles(() => StyleSheet.create({
   calendarDayText: {
     color: colors.text,
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '400',
   },
   calendarDayTextToday: {
     color: colors.primary,
     fontWeight: '600',
   },
   calendarDayTextSelected: {
+    fontWeight: '600',
     color: colors.surface,
   },
   calendarDayTextDisabled: {

@@ -3,14 +3,22 @@
     android:orientation="vertical" android:background="@drawable/week_background"
     android:paddingLeft="12dp" android:paddingRight="12dp" android:paddingTop="10dp" android:paddingBottom="8dp"
     android:gravity="center_vertical" android:layoutDirection="ltr">
-    <TextView android:id="@+id/week_heading" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_marginLeft="4dp" android:text="@string/week_title" android:includeFontPadding="false"
-        android:fontFamily="sans-serif-medium" android:textColor="#1E3028" android:textSize="16dp" />
-    <TextView android:id="@+id/week_total" android:layout_width="match_parent" android:layout_height="32dp" android:fontFeatureSettings="tnum"
-        android:layout_marginLeft="4dp" android:maxLines="1" android:fontFamily="sans-serif-medium" android:textSize="24dp"
-        android:includeFontPadding="false" android:gravity="center_vertical"
-        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10dp" android:autoSizeMaxTextSize="25dp"
-        android:textColor="#1E2821" android:text="Walleaf" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:orientation="vertical">
+            <TextView android:id="@+id/week_heading" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginLeft="4dp" android:text="@string/rolling_week_title" android:includeFontPadding="false"
+                android:fontFamily="sans-serif-medium" android:textColor="#1E3028" android:textSize="16dp" />
+            <TextView android:id="@+id/week_total" android:layout_width="match_parent" android:layout_height="32dp" android:fontFeatureSettings="tnum"
+                android:layout_marginLeft="4dp" android:maxLines="1" android:fontFamily="sans-serif-medium" android:textSize="24dp"
+                android:includeFontPadding="false" android:gravity="center_vertical"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10dp" android:autoSizeMaxTextSize="25dp"
+                android:textColor="#1E2821" android:text="Walleaf" />
+        </LinearLayout>
+        <TextView android:id="@+id/week_toggle" android:layout_width="48dp" android:layout_height="48dp"
+            android:textSize="23dp" android:gravity="center" android:visibility="gone" />
+    </LinearLayout>
     <TextView android:id="@+id/week_change" android:layout_width="match_parent" android:layout_height="18dp"
         android:layout_marginLeft="4dp" android:maxLines="1" android:textSize="13dp"
         android:includeFontPadding="false" android:autoSizeTextType="uniform"

@@ -16,8 +16,13 @@ import {
   individual,
   iconsOnly,
 } from '../features/homeOptions';
-import { easeLayout, MotionView, useTravel } from '../components/Motion';
-import { motionAllowed, saveOption, usePreferences } from '../features/device';
+import {
+  easeLayout,
+  MotionView,
+  useTravel,
+  useOverlayMotion,
+} from '../components/Motion';
+import { saveOption, usePreferences } from '../features/device';
 import { Ionicons } from '@expo/vector-icons';
 import { AlertBell } from '../features/NotificationCentre';
 import { PanelSelector } from '../features/HomeTools';
@@ -91,7 +96,7 @@ export function getHomeGreetingCopy(date = new Date(), name?: string | null) {
   };
 }
 
-export function HomeScreen({ navigation }: any) {
+export function HomeScreen({ navigation, route }: any) {
   const {
     db,
     settings,
@@ -105,6 +110,16 @@ export function HomeScreen({ navigation }: any) {
   const fmtMoney = useMoneyFormat();
   const fmt = (amountMinor: number) => fmtMoney(amountMinor, scoped.currency);
   const [modal, setModal] = useState(false);
+  const openAdd = route?.params?.openAdd;
+  useEffect(() => {
+    if (!openAdd) return;
+    setModal(true);
+    navigation.setParams({ openAdd: undefined });
+  }, [navigation, openAdd]);
+  useEffect(
+    () => navigation.addListener?.('blur', () => setModal(false)),
+    [navigation],
+  );
   const {
     masked,
     quick,
@@ -164,6 +179,9 @@ export function HomeScreen({ navigation }: any) {
   const separate =
     balances.length === 1 ? namedAccount(homeBalance) : individual(homeBalance);
   const hidden = masked === 'yes';
+  const showWeek = !hidden && section === 'week';
+  const [viewport, setViewport] = useState(0);
+  const [panelTop, setPanelTop] = useState(0);
   const [recent, setRecent] = useState<ActivityRow[]>([]);
   const [hasRecentSnapshot, setHasRecentSnapshot] = useState(false);
   const hasRecentSnapshotRef = useRef(false);
@@ -272,13 +290,14 @@ export function HomeScreen({ navigation }: any) {
   return (
     <Screen>
       <ScrollView
+        onLayout={(event) => setViewport(event.nativeEvent.layout.height)}
         showsVerticalScrollIndicator={false}
         style={{ flex: 1 }}
         contentContainerStyle={{
           width: '100%',
           maxWidth: 560,
           alignSelf: 'center',
-          paddingBottom: 24,
+          paddingBottom: showWeek ? 0 : 24,
         }}
         keyboardShouldPersistTaps="handled"
       >
@@ -293,11 +312,11 @@ export function HomeScreen({ navigation }: any) {
                 alignItems: 'center',
               }}
             >
-              <SearchButton navigation={navigation} />
               <AlertBell open={() => navigation.navigate('AlertHistory')} />
               {balances.length || hidden ? (
                 <Pressable
                   accessibilityRole="button"
+                  android_ripple={{ color: colors.secondary, borderless: true, radius: 22 }}
                   accessibilityLabel={hidden ? 'Show amounts' : 'Hide amounts'}
                   onPress={() =>
                     void saveOption(
@@ -330,6 +349,7 @@ export function HomeScreen({ navigation }: any) {
                   />
                 </Pressable>
               ) : null}
+              <SearchButton navigation={navigation} />
             </View>
           }
         />
@@ -646,7 +666,16 @@ export function HomeScreen({ navigation }: any) {
             select={choosePanel}
           />
         )}
-        <MotionView trigger={panels.indexOf(section)} effect="slide">
+        <MotionView
+          trigger={panels.indexOf(section)}
+          effect="slide"
+          onLayout={(event) => setPanelTop(event.nativeEvent.layout.y)}
+          style={
+            showWeek
+              ? { minHeight: Math.max(0, viewport - panelTop) }
+              : undefined
+          }
+        >
           {section === 'recent' ? (
             <>
               <View style={styles.rowBetween}>
@@ -762,47 +791,80 @@ export function HomeScreen({ navigation }: any) {
         </MotionView>
         {!hidden && <NextPayment navigation={navigation} />}
       </ScrollView>
-      <AddModal
-        visible={modal}
-        close={() => setModal(false)}
-        navigation={navigation}
-      />
+      {modal && (
+        <AddModal close={() => setModal(false)} navigation={navigation} />
+      )}
     </Screen>
   );
 }
 
-function AddModal({ visible, close, navigation }: any) {
-  const open = (type: string) => {
-    close();
-    navigation.navigate('TransactionForm', { type: type.toUpperCase() });
-  };
+function AddModal({ close, navigation }: any) {
+  const [shown, setShown] = useState(false);
+  const [height, measure] = useState(0);
+  const { progress: slide, leave } = useOverlayMotion(
+    shown && height > 0,
+    320,
+    235,
+  );
+  const dismiss = () => leave(close);
+  const open = (type: string) =>
+    leave(() => {
+      close();
+      navigation.navigate('TransactionForm', { type: type.toUpperCase() });
+    });
   return (
     <Modal
       transparent
-      visible={visible}
-      onRequestClose={close}
-      animationType={!motionAllowed() ? 'none' : 'fade'}
+      visible
+      onRequestClose={dismiss}
+      animationType="none"
+      onShow={() => setShown(true)}
     >
-      <View style={styles.overlay}>
+      <View style={[styles.overlay, { backgroundColor: 'transparent' }]}>
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: styles.overlay.backgroundColor, opacity: slide },
+          ]}
+        />
         <Pressable
           accessibilityLabel="Close Add menu"
           style={StyleSheet.absoluteFill}
-          onPress={close}
+          onPress={dismiss}
         />
-        <Card style={styles.sheet}>
-          <ListRow
-            icon="arrow-up-outline"
-            iconTone="negative"
-            title="Expense"
-            onPress={() => open('Expense')}
-          />
-          <ListRow
-            icon="arrow-down-outline"
-            iconTone="positive"
-            title="Income"
-            onPress={() => open('Income')}
-          />
-        </Card>
+        <Animated.View
+          onLayout={(e) => measure(e.nativeEvent.layout.height)}
+          style={{
+            opacity: slide.interpolate({
+              inputRange: [0, 0.25, 1],
+              outputRange: [0, 1, 1],
+            }),
+            transform: [
+              {
+                translateY: slide.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [height + spacing.xl, 0],
+                }),
+              },
+            ],
+          }}
+        >
+          <Card style={styles.sheet}>
+            <ListRow
+              icon="arrow-up-outline"
+              iconTone="negative"
+              title="Expense"
+              onPress={() => open('Expense')}
+            />
+            <ListRow
+              icon="arrow-down-outline"
+              iconTone="positive"
+              title="Income"
+              onPress={() => open('Income')}
+            />
+          </Card>
+        </Animated.View>
       </View>
     </Modal>
   );

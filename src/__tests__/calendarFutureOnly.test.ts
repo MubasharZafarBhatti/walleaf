@@ -28,6 +28,26 @@ function greyed(day: number): boolean {
   return false;
 }
 
+test('opening mounts only one month until touch-down primes a bounded swipe window', async () => {
+  jest.useFakeTimers();
+  try {
+    await open(dateKeyToInputDate(today), { allowFuture: true });
+    const firstDays = () => renderer!.root.findAllByType(Text).filter(n => n.props.children === 1);
+    expect(firstDays()).toHaveLength(1);
+    await act(async () => { jest.advanceTimersByTime(400); });
+    expect(firstDays()).toHaveLength(1);
+    const pager = renderer!.root.findAll(n => n.props.pagingEnabled && n.props.onTouchStart)[0];
+    await act(async () => pager.props.onTouchStart());
+    expect(firstDays()).toHaveLength(3);
+    await act(async () => nav('Next month').props.onPress());
+    expect(firstDays()).toHaveLength(3);
+    await act(async () => nav('Previous month').props.onPress());
+    expect(firstDays()).toHaveLength(3);
+  } finally {
+    jest.useRealTimers();
+  }
+}, 30000);
+
 test('future-only months never start before the current month', () => {
   const months = getCalendarMonths(new Date(), true, false).map(monthKey);
   expect(months[0]).toBe(today.slice(0, 7));

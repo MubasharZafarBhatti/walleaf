@@ -122,6 +122,7 @@ export function applyPalette(value: string) {
     warning: dark ? '#FFCE83' : '#926211',
   });
   Object.assign(tones, {
+    scrim: dark ? '#00000085' : text + '59',
     surfaceContainer: name === 'Sage' ? '#F2F4EF' : surface,
     primaryContainer: container,
     onPrimaryContainer: text,

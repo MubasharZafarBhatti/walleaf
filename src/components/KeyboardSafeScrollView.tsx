@@ -29,6 +29,7 @@ export function KeyboardSafeScrollView({ children, contentContainerStyle, onLayo
     coveredRef.current = value; setCovered(value);
   }, []);
   const ensureVisible = useCallback(() => {
+    if (keyboardTop.current === null || !focused.current) return;
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       frame.current = null;
@@ -71,7 +72,9 @@ export function KeyboardSafeScrollView({ children, contentContainerStyle, onLayo
         contentContainerStyle={contentContainerStyle} scrollEventThrottle={16}
         onLayout={(event) => { onLayout?.(event); ensureVisible(); }}
         onContentSizeChange={(width, height) => { onContentSizeChange?.(width, height); ensureVisible(); }}
-        onScroll={(event) => { offset.current = event.nativeEvent.contentOffset.y; onScroll?.(event); }}>
+        onScroll={keyboardOpen || onScroll ? (event) => { offset.current = event.nativeEvent.contentOffset.y; onScroll?.(event); } : undefined}
+        onScrollEndDrag={(event) => { offset.current = event.nativeEvent.contentOffset.y; props.onScrollEndDrag?.(event); }}
+        onMomentumScrollEnd={(event) => { offset.current = event.nativeEvent.contentOffset.y; props.onMomentumScrollEnd?.(event); }}>
         {children}
         {keyboardOpen ? <View testID="keyboard-form-spacer" accessible={false} style={{ height: 96 + covered }} /> : null}
       </ScrollView>

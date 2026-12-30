@@ -2,14 +2,22 @@
     android:id="@+id/week_column" android:orientation="vertical"
     android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
     android:gravity="center_horizontal" android:importantForAccessibility="yes">
+    <TextView android:id="@+id/week_value" android:layout_width="match_parent" android:layout_height="18dp"
+        android:gravity="center" android:layout_marginBottom="4dp" android:maxLines="1"
+        android:fontFamily="sans-serif-medium" android:fontFeatureSettings="tnum"
+        android:includeFontPadding="false" android:autoSizeTextType="uniform" android:textSize="10dp"
+        android:autoSizeMinTextSize="8dp" android:autoSizeMaxTextSize="13dp" android:importantForAccessibility="no" />
     <ImageView android:id="@+id/week_bar"
         android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
         android:layout_marginLeft="5dp" android:layout_marginRight="5dp"
         android:scaleType="fitXY" android:importantForAccessibility="no" />
-    <TextView android:id="@+id/week_label"
-        android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:layout_marginTop="3dp" android:textSize="12dp" android:textColor="#48544A"
-        android:importantForAccessibility="no"/>
+    <TextView android:id="@+id/week_label" android:layout_width="match_parent" android:layout_height="15dp"
+        android:layout_marginTop="4dp" android:gravity="center" android:includeFontPadding="false"
+        android:maxLines="1" android:textSize="11dp" android:importantForAccessibility="no" />
+    <TextView android:id="@+id/week_date" android:layout_width="match_parent" android:layout_height="14dp"
+        android:gravity="center" android:includeFontPadding="false" android:maxLines="1"
+        android:textSize="9dp" android:autoSizeTextType="uniform"
+        android:autoSizeMinTextSize="8dp" android:autoSizeMaxTextSize="11dp" android:importantForAccessibility="no" />
     <ImageView android:id="@+id/today_mark" android:layout_width="12dp" android:layout_height="2dp"
         android:layout_marginTop="2dp" android:visibility="invisible" android:importantForAccessibility="no"/>
 </LinearLayout>

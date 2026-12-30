@@ -1,14 +1,16 @@
+import { SearchField } from './InlineSearch';
 import { MotionView, easeLayout } from "./Motion";
 import { AdaptiveText as Text } from './AdaptiveText';
 import { themedStyles, tones , colors, spacing, typography, radius } from '../theme';
-import { motionAllowed, useMotion } from '../features/device';
+import { Popup, usePopup } from './Popup';
+import { useMotion } from '../features/device';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { useState, type ReactNode } from 'react';
-import { FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { KeyboardSafeScrollView } from './KeyboardSafeScrollView';
-import { Screen, PrimaryButton, SecondaryButton, TextField } from './common';
+import { Screen, PrimaryButton, SecondaryButton } from './common';
 import { LabelWithInfo } from './InfoTip';
 import type { IconName } from '../utils/icons';
 
@@ -22,7 +24,16 @@ export function SelectField({ onClose, autoOpen, label, value, rows, onSelect, s
   const [draft, setDraft] = useState<string[]>([]);
   const [open, setOpen] = useState(!!autoOpen);
   const [query, setQuery] = useState('');
-  const close = () => { Keyboard.dismiss(); setOpen(false); onClose?.(); };
+  const { ref: popupRef, dismiss: dismissPopup } = usePopup();
+  function finish(commit?: () => void) {
+    Keyboard.dismiss();
+    dismissPopup(() => {
+      setOpen(false);
+      onClose?.();
+      commit?.();
+    });
+  }
+  const close = () => finish();
   const hasIcons = rows.some((row) => !!row[2]);
   const selectedRow = rows.find(([id, name]) => (selectedId !== undefined ? selectedId === id : value === name));
   const selectedIcon = selectedRow?.[2] as IconName | undefined;
@@ -44,18 +55,18 @@ export function SelectField({ onClose, autoOpen, label, value, rows, onSelect, s
           {selectedIcon ? <Ionicons name={selectedIcon} size={20} color={colors.primary} /> : null}
           <Text style={styles.selectFieldText}>{value || 'Choose'}</Text>
         </View>
-        <Ionicons name="chevron-down" size={18} color={colors.muted} />
+        <Ionicons name="chevron-down" size={14} color={colors.muted} />
       </Pressable>
     </View>
     </>}
-    {open ? <Modal visible transparent animationType={!motionAllowed() ? 'none' : 'fade'} statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
+    {open ? <Popup ref={popupRef} statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
       <SafeAreaView style={styles.pickerOverlay}>
         <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel={`Close ${label} picker`} onPress={close} />
-        <KeyboardAvoidingView enabled={Platform.OS === 'ios'} behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.pickerCard, !searchable && { height: undefined, maxHeight: '85%' }]}>
-          <Text style={styles.pickerTitle}>{label}</Text>
+        <MotionView enter effect="pop" pointerEvents="box-none" style={{flex:1,justifyContent:"center"}}>
+          <KeyboardAvoidingView enabled={Platform.OS === 'ios'} behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.pickerCard, !searchable && { height: undefined, maxHeight: '85%' }]}>
+          {searchable?<SearchField label={"Search "+label} value={query} onChange={setQuery}><Text style={styles.pickerTitle}>{label}</Text></SearchField>:<Text style={styles.pickerTitle}>{label}</Text>}
           {hint && <Text style={styles.label}>{hint}</Text>}
           {!!maxChoices && <Text style={styles.label}>{draft.filter(id=>id!==exclusive).length} of {maxChoices} · {draft.map(id=>rows.find(r=>r[0]===id)?.[1]).join(' → ')}</Text>}
-          {searchable && <TextField accessibilityLabel={`Search ${label}`} placeholder="Search..." value={query} onChangeText={setQuery} />}
           <FlatList style={!searchable && {flexGrow: 0, flexShrink: 1}} keyboardShouldPersistTaps="handled" data={(maxChoices ? [...rows].sort(([a],[b])=>(draft.includes(a)?draft.indexOf(a):999)-(draft.includes(b)?draft.indexOf(b):999)):rows).filter(([, name]) => name.toLowerCase().includes(query.trim().toLowerCase()))} keyExtractor={([id]) => id}
             ListEmptyComponent={<Text style={styles.label}>{query.trim() ? 'No matching options.' : 'No options available.'}</Text>}
             renderItem={({ item: [id, name, icon] }) => {
@@ -66,7 +77,7 @@ export function SelectField({ onClose, autoOpen, label, value, rows, onSelect, s
                   if (maxChoices) easeLayout();
                   setDraft(old => old.includes(id) ? old.filter(k => k !== id) :
                     id === exclusive ? [id] : [...old.filter(k => k !== exclusive), id]);
-                } else { close(); onSelect(id); }
+                } else { finish(() => onSelect(id)); }
                }}>
                 <View style={styles.pickerRowContent}>
                   <View style={styles.selectValue}>
@@ -78,11 +89,12 @@ export function SelectField({ onClose, autoOpen, label, value, rows, onSelect, s
                 </View>
               </Pressable>;
             }} />
-          {multiple && <PrimaryButton disabled={!!maxChoices && !draft.length} title="Save" onPress={() => { close(); onSelect(draft.join(',')); }} />}
+          {multiple && <PrimaryButton disabled={!!maxChoices && !draft.length} title="Save" onPress={() => { finish(() => onSelect(draft.join(','))); }} />}
           <SecondaryButton title="Cancel" onPress={close} />
         </KeyboardAvoidingView>
+        </MotionView>
       </SafeAreaView>
-    </Modal> : null}
+    </Popup> : null}
   </View>;
 }
 
@@ -126,7 +138,7 @@ const styles = themedStyles(() => StyleSheet.create({
   selectField: { minHeight: 48, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: spacing.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   selectFieldText: { flexShrink: 1, color: colors.text, fontSize: 16, fontWeight: '500' },
   formContent: { paddingBottom: spacing.xl },
-  pickerOverlay: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: '#00000066' },
+  pickerOverlay: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: tones.scrim },
   pickerCard: { height:'90%', maxHeight:640, maxWidth:540, width:'100%', alignSelf:'center', padding: spacing.lg, borderRadius: 16, backgroundColor: colors.background },
   pickerTitle: { color: colors.text, fontWeight: '600', fontSize: 20, marginBottom: spacing.md },
   pickerRow: { minHeight: 48, justifyContent: 'center', padding: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },

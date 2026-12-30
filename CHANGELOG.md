@@ -2,6 +2,15 @@
 
 [2.0.5](https://github.com/MubasharZafarBhatti/walleaf/releases/tag/v2.0.5) is the first public release since 1.3.0. The entries in between describe development builds. Their changes are included in 2.0.5.
 
+## 4.2.3 (Android build 32)
+
+- Home now opens with Today’s Summary, Weekly spending and Smart summary. The weekly card and widget can switch between the last seven days and the current calendar week.
+- Home settings moved into Appearance. Choose Standard or Glass island navigation, preview all six themes and pin Add, Split or People on supported launchers. Weekly spending is the only widget.
+- Search opens in place. People search includes groups, and the balance selector filters people by the amount selected.
+- The Add sheet, expandable controls and pickers animate on entry and exit. The person editor keeps its close action above the keyboard.
+- Theme changes use the same 400 ms reveal across light and dark palettes. The calendar prepares nearby months when needed.
+- Local release APKs target ARM64 with code and resource shrinking.
+
 ## 2.4.0 (Android build 29)
 
 - Home puts the balance first, with a smaller greeting and date, aligned amounts and a slimmer budget track. The updated typography, forms, buttons and list styles carry through the app.

@@ -40,12 +40,14 @@ test('matches elapsed weekdays across the year boundary, in one currency, includ
     tx('2026-01-02', 100),
   ];
   const data = weekSnapshots(rows, 'PKR', 'MONDAY', today, accounts);
-  expect(data[today].days.map(d => d.today)).toEqual([false,false,false,true,false,false,false]);
-  expect(data['2026-01-05'].days[0].today).toBe(true);
-  expect(data[today].total).toBe('Rs. 3,520');
-  expect(data[today].comparison).toBe('12% less than last week');
-  expect(data[today].days.map((day) => day.label).join('')).toBe('MTWTFSS');
-  expect(data[today].days.map((day) => day.fraction)).toEqual([
+  expect(data[today].rolling.days.map(d => d.stamp)).toEqual(['26 Dec','27 Dec','28 Dec','29 Dec','30 Dec','31 Dec','1 Jan']);
+  expect(data[today].rolling.days[6].today).toBe(true);
+  expect(data[today].calendar.days.map(d => d.today)).toEqual([false,false,false,true,false,false,false]);
+  expect(data['2026-01-05'].calendar.days[0].today).toBe(true);
+  expect(data[today].calendar.total).toBe('Rs. 3,520');
+  expect(data[today].calendar.comparison).toBe('12% less than last week');
+  expect(data[today].calendar.days.map((day) => day.label).join('')).toBe('MonTueWedThuFriSatSun');
+  expect(data[today].calendar.days.map((day) => day.fraction)).toEqual([
     1,
     12000 / 350000,
     0,
@@ -54,9 +56,9 @@ test('matches elapsed weekdays across the year boundary, in one currency, includ
     0,
     0,
   ]);
-  expect(data['2026-01-02'].total).toBe('Rs. 3,521');
-  expect(data['2026-01-05'].total).toBe('Rs. 0');
-  expect(data['2026-01-05'].comparison).toBe('100% less than last week');
+  expect(data['2026-01-02'].calendar.total).toBe('Rs. 3,521');
+  expect(data['2026-01-05'].calendar.total).toBe('Rs. 0');
+  expect(data['2026-01-05'].calendar.comparison).toBe('100% less than last week');
   expect(data['2026-01-15']).toBeUndefined();
 });
 
@@ -68,12 +70,12 @@ test('Sunday start, fractional amounts, empty weeks and net refunds never divide
     read([])
       .days.map((d) => d.label)
       .join(''),
-  ).toBe('SMTWTFS');
+  ).toBe('SunMonTueWedThuFriSat');
   expect(read([]).comparison).toBe('No spending yet');
   expect(read([tx(day, 123)]).total).toBe('$1.23');
   expect(read([tx(day, 123)]).comparison).toBe('No spending last week so far');
   expect(read([tx(day, -123), tx('2025-12-28', -45)]).comparison).toBe(
-    'Last week: - $0.45',
+    'Last week · - $0.45',
   );
   expect(read([tx(day, 500), tx('2025-12-28', 400)]).comparison).toBe(
     '25% more than last week',
@@ -96,7 +98,7 @@ test('only aggregates cross the native bridge and stale totals are cleared on fa
   );
   const payload = update.mock.calls[0][0];
   expect(payload).not.toContain('Private name');
-  expect(JSON.parse(payload)[today].total).toBe('Rs. 5');
+  expect(JSON.parse(payload)[today].rolling.total).toBe('Rs. 5');
   await publishWeek(null, [], accounts, today);
   await publishWeek(
     { ...settings, setup_complete: 'false' },

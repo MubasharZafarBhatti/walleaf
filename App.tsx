@@ -1,4 +1,3 @@
-import { MotionView } from "./src/components/Motion";
 import { FontScaleProvider } from './src/components/AdaptiveText';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
@@ -11,7 +10,7 @@ import { AppNavigator } from './src/navigation/AppNavigator';
 import { AppDialogProvider } from './src/components/dialogs/AppDialogProvider';
 import { configureNotificationPresentation } from './src/services/notifications/NotificationService';
 import { darkTheme } from './src/theme/palettes';
-import { preferences, usePreferences, watchPower } from './src/features/device';
+import { preferences, useThemeName, watchPower } from './src/features/device';
 import { colors } from './src/theme';
 import { holdStartupSplash } from './src/components/StartupSplash';
 
@@ -28,7 +27,7 @@ export function reassertSageSystemUI() {
 reassertSageSystemUI();
 
 export default function App() {
-  const { theme } = usePreferences();
+  const theme = useThemeName();
   useEffect(watchPower, []);
   useEffect(() => {
     reassertSageSystemUI();
@@ -41,12 +40,10 @@ export default function App() {
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.background }}>
       <SafeAreaProvider>
         <FontScaleProvider><AppDataProvider>
-          <MotionView trigger={theme} style={{flex:1}}>
           <AppDialogProvider>
             <AppNavigator />
             <StatusBar hidden={false} style={darkTheme(theme) ? "light" : "dark"} />
           </AppDialogProvider>
-          </MotionView>
         </AppDataProvider></FontScaleProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

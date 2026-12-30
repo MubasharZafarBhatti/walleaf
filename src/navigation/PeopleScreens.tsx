@@ -1,10 +1,10 @@
 import {
   PeopleBalanceHeader,
-  directions,
   type BalanceDirection,
-  type BalanceGroup,
 } from '../components/PeopleBalanceHeader';
-import { Reveal } from '../components/Motion';
+import { SearchButton } from './WorkspaceScreens';
+import { InlineSearch } from '../components/InlineSearch';
+import { SwapIcon } from '../components/Transitions';
 import {
   SaveIssues,
   BackHeader,
@@ -20,7 +20,8 @@ import {
 } from '../features/History';
 import { colors, spacing } from '../theme';
 import { motionAllowed } from '../features/device';
-import { Ionicons } from '@expo/vector-icons';
+import { MotionView, Reveal, useTravel } from '../components/Motion';
+import { Segments } from '../components/Segments';
 import {
   PersonCapsule,
   PersonSummary,
@@ -31,10 +32,10 @@ import { changedName, validMoneyInput } from '../utils/formValidation';
 import { type IconTone } from '../utils/icons';
 import {
   Animated,
-  Easing,
+  BackHandler,
+  StyleSheet,
   FlatList,
   Keyboard,
-  Pressable,
   TextInput,
   useWindowDimensions,
   View,
@@ -128,40 +129,59 @@ export function PeopleScreen({ navigation, route }: any) {
   const { people, allPeople, db, repo, refresh } = useAppData();
   const { mainCurrency, viewCurrency } = useCurrencyInfo();
   const alert = useThemedAlert();
-  const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
-  const [personPanelMounted, setPersonPanelMounted] = useState(false);
   const [mode, setMode] = useState<'People' | 'Groups'>('People');
   const [name, setName] = useState('');
   const [showArchived, setShowArchived] = useState(false);
-  const [personPanelProgress] = useState(() => new Animated.Value(0));
+  const fabArea = useRef<View>(null);
+  const [overlap, setOverlap] = useState(0);
+  const lift = useTravel(adding ? -overlap : 0, 175);
   const personNameInput = useRef<TextInput>(null);
   const form = useSubmitGuard(refresh);
   const pendingAction = route?.params?.action as
     VisiblePeopleAction | undefined;
   const dirty = useDirtyForm(adding && !!name.trim(), form.isSaving);
-  function animatePersonPanel(open: boolean, onFinished?: () => void) {
-    personPanelProgress.stopAnimation();
-    Animated.timing(personPanelProgress, {
-      toValue: open ? 1 : 0,
-      duration: !motionAllowed() ? 0 : 180,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    }).start(({ finished }) => {
-      if (finished) onFinished?.();
+  // Edge-to-edge Android may leave the FAB underneath the keyboard. Measure
+  // actual overlap so devices that already resize do not lift it twice.
+  useEffect(() => {
+    if (!adding) return;
+    let top: number | undefined;
+    function measure(y: number) {
+      top = y;
+      fabArea.current?.measureInWindow?.((_x, origin, _width, height) => {
+        if (top === y) setOverlap(Math.max(0, origin + height - y));
+      });
+    }
+    const show = Keyboard.addListener('keyboardDidShow', (e) =>
+      measure(e.endCoordinates.screenY),
+    );
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      top = undefined;
+      setOverlap(0);
     });
-  }
-  function openPersonPanel() {
-    setPersonPanelMounted(true);
-    setAdding(true);
-    animatePersonPanel(true);
-  }
+    const keyboard = Keyboard.metrics();
+    if (keyboard) measure(keyboard.screenY);
+    return () => {
+      top = undefined;
+      show.remove();
+      hide.remove();
+    };
+  }, [adding]);
+  useEffect(() => {
+    if (!adding) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!navigation.isFocused()) return false;
+      void dirty.discard(resetPerson);
+      return true;
+    });
+    return () => sub.remove();
+  });
   function resetPerson() {
     Keyboard.dismiss();
     personNameInput.current?.blur();
     setName('');
     setAdding(false);
-    animatePersonPanel(false, () => setPersonPanelMounted(false));
+    setOverlap(0);
   }
   const add = () =>
     form.submit(async () => {
@@ -182,13 +202,10 @@ export function PeopleScreen({ navigation, route }: any) {
       await form.saved('Person saved', resetPerson);
     });
   const [filter, setFilter] = useState<BalanceDirection | null>(null);
-  const showBalances = mode === 'People' && !adding && !pendingAction;
   const summary = useMemo(() => {
-    const totals: Record<BalanceDirection, BalanceGroup> = {
-      incoming: { direction: 'incoming', total: 0, members: [] },
-      outgoing: { direction: 'outgoing', total: 0, members: [] },
-    };
     const amounts = new Map<string, number>();
+    let incoming = 0,
+      outgoing = 0;
     for (const person of people) {
       if (person.is_archived) continue;
       const value = balancesOf(person, mainCurrency).find(
@@ -196,42 +213,44 @@ export function PeopleScreen({ navigation, route }: any) {
       )?.amountMinor;
       if (!value) continue;
       amounts.set(person.id, value);
-      const group = value > 0 ? totals.incoming : totals.outgoing;
-      group.members.push({ name: person.name, amount: Math.abs(value) });
-      group.total += Math.abs(value);
+      if (value > 0) incoming += value;
+      else outgoing -= value;
     }
-    const groups = Object.values(totals).filter((g) => g.total > 0);
-    for (const group of groups)
-      group.members.sort(
-        (a, b) => b.amount - a.amount || a.name.localeCompare(b.name),
-      );
-    return { groups, amounts };
+    return {
+      totals: { incoming, outgoing, net: incoming - outgoing },
+      amounts,
+    };
   }, [people, mainCurrency, viewCurrency]);
-  const activeFilter =
-    showBalances && summary.groups.some((g) => g.direction === filter)
-      ? filter
-      : null;
-  useEffect(() => {
-    setFilter(null);
-  }, [viewCurrency, showBalances]);
-  useEffect(() => {
-    if (!activeFilter) setFilter(null);
-  }, [activeFilter]);
+  const activeFilter = mode === 'People' ? filter : null;
+  useEffect(() => setFilter(null), [viewCurrency]);
+  function filterPeople(next: BalanceDirection | null) {
+    if (next && mode !== 'People') setMode('People');
+    setFilter(next);
+  }
+  function openPerson(personId: string) {
+    if (pendingAction) {
+      navigation.setParams({ action: undefined });
+      navigation.push('PersonEntryForm', { personId, action: pendingAction });
+    } else navigation.navigate('PersonDetail', { personId });
+  }
   const source =
     showArchived && !pendingAction && !activeFilter ? allPeople : people;
-  const search = query.trim().toLowerCase();
   const rows = useMemo(() => {
     const visible = [];
     for (const person of source) {
       if (person.is_archived && !showArchived) continue;
-      if (!person.name.toLowerCase().includes(search)) continue;
       if (!activeFilter) {
         visible.push({ ...person, balances: balancesOf(person, mainCurrency) });
         continue;
       }
       // Restrict mixed-currency contacts to the amount in this total.
       const value = summary.amounts.get(person.id);
-      if (!value || (activeFilter === 'incoming' ? value < 0 : value > 0))
+      if (
+        !value ||
+        (activeFilter === 'incoming'
+          ? value < 0
+          : activeFilter === 'outgoing' && value > 0)
+      )
         continue;
       visible.push({
         ...person,
@@ -243,103 +262,36 @@ export function PeopleScreen({ navigation, route }: any) {
         Number(!!b.balances.length) - Number(!!a.balances.length) ||
         a.name.localeCompare(b.name),
     );
-  }, [
-    activeFilter,
-    source,
-    mainCurrency,
-    viewCurrency,
-    search,
-    showArchived,
-    summary,
-  ]);
+  }, [activeFilter, source, mainCurrency, viewCurrency, showArchived, summary]);
   return (
     <Screen>
       <PeopleBalanceHeader
-        groups={showBalances ? summary.groups : []}
+        totals={summary.totals}
         currency={viewCurrency}
         selected={activeFilter}
-        onFilter={(next) => {
-          setQuery('');
-          setFilter(next);
-        }}
+        action={
+          <SearchButton
+            scope="people"
+            navigation={navigation}
+            onPerson={openPerson}
+          />
+        }
+        onFilter={filterPeople}
       >
-        <View style={styles.quick}>
-          {(['People', 'Groups'] as const).map((tab) => (
-            <Pressable
-              key={tab}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: mode === tab }}
-              onPress={() =>
-                tab !== mode &&
-                dirty.discard(() => {
-                  resetPerson();
-                  setMode(tab);
-                })
-              }
-              style={[
-                styles.peopleTab,
-                mode === tab && styles.peopleTabSelected,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.peopleTabText,
-                  mode === tab && styles.peopleTabTextSelected,
-                ]}
-              >
-                {tab}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-        {showBalances && <CurrencySwitch />}
-        <Reveal open={!!activeFilter} origin="right">
-          {activeFilter && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Clear balance filter"
-              onPress={() => setFilter(null)}
-              style={{
-                minHeight: 44,
-                marginBottom: 8,
-                paddingHorizontal: 14,
-                borderRadius: 14,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                backgroundColor: colors.surface,
-              }}
-            >
-              <Text style={{ fontWeight: '600' }}>
-                {directions[activeFilter]}
-              </Text>
-              <Text style={{ color: colors.primary }}>Clear ×</Text>
-            </Pressable>
-          )}
-        </Reveal>
-        {personPanelMounted ? (
-          <Animated.View
-            accessibilityLabel="Add person panel"
-            pointerEvents={adding ? 'auto' : 'none'}
-            style={[
-              styles.personAddPanel,
-              {
-                maxHeight: personPanelProgress.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0, 180],
-                }),
-                opacity: personPanelProgress,
-                transform: [
-                  {
-                    translateY: personPanelProgress.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [-8, 0],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          >
+        <Segments
+          options={['People', 'Groups'] as const}
+          selected={mode}
+          onChange={(tab) =>
+            void dirty.discard(() => {
+              resetPerson();
+              setFilter(null);
+              setMode(tab);
+            })
+          }
+        />
+        <CurrencySwitch />
+        <Reveal open={adding}>
+          <View accessibilityLabel="Add person panel">
             <Card style={styles.personAddCard}>
               <TextField
                 ref={personNameInput}
@@ -356,110 +308,130 @@ export function PeopleScreen({ navigation, route }: any) {
                 disabled={!name.trim()}
               />
             </Card>
-          </Animated.View>
-        ) : null}
-        {mode === 'People' ? (
-          <>
-            <TextField
-              placeholder="Search people..."
-              value={query}
-              onChangeText={setQuery}
-            />
-            {!activeFilter &&
-            !pendingAction &&
-            allPeople.some((person) => person.is_archived) ? (
-              <SecondaryButton
-                title={
-                  showArchived ? 'Hide Archived People' : 'Show Archived People'
-                }
-                onPress={() => setShowArchived((value) => !value)}
-              />
-            ) : null}
-            <FlatList
-              key={activeFilter ?? 'all'}
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.fabListPadding}
-              data={rows}
-              keyExtractor={(item) => item.id}
-              ListEmptyComponent={
-                <EmptyState
+          </View>
+        </Reveal>
+        <MotionView trigger={mode} effect="slide" style={{ flex: 1 }}>
+          {mode === 'People' ? (
+            <>
+              {!activeFilter &&
+              !pendingAction &&
+              allPeople.some((person) => person.is_archived) ? (
+                <SecondaryButton
                   title={
-                    query.trim() ? 'No matching people.' : 'No people yet.'
+                    showArchived
+                      ? 'Hide Archived People'
+                      : 'Show Archived People'
                   }
-                  subtitle="Add someone when you give, receive or split an expense."
+                  onPress={() => setShowArchived((value) => !value)}
                 />
-              }
-              renderItem={({ item }) => {
-                const balances = item.balances;
-                return (
-                  <ListRow
-                    card
-                    icon="person-outline"
-                    iconTone={peopleTone(balances)}
-                    title={item.name}
-                    subtitle={
-                      item.is_archived
-                        ? 'Archived'
-                        : peopleRelationship(balances)
+              ) : null}
+              <FlatList
+                keyboardShouldPersistTaps="handled"
+                key={activeFilter ?? 'all'}
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.fabListPadding}
+                data={rows}
+                keyExtractor={(item) => item.id}
+                ListEmptyComponent={
+                  <EmptyState
+                    title={
+                      activeFilter
+                        ? 'No balances match this filter.'
+                        : 'No people yet.'
                     }
-                    onPress={() => {
-                      if (pendingAction && !item.is_archived) {
-                        navigation.setParams({ action: undefined });
-                        navigation.push('PersonEntryForm', {
-                          personId: item.id,
-                          action: pendingAction,
-                        });
-                      } else
-                        navigation.navigate('PersonDetail', {
-                          personId: item.id,
-                        });
-                    }}
-                    right={
-                      balances.length ? (
-                        <View style={{ alignItems: 'flex-end' }}>
-                          {balances.map((balance) => (
-                            <MoneyText
-                              key={balance.currency}
-                              amount={balance.amountMinor}
-                              currency={balance.currency}
-                              type={
-                                balance.amountMinor > 0
-                                  ? 'positive'
-                                  : 'negative'
-                              }
-                            />
-                          ))}
-                        </View>
-                      ) : undefined
-                    }
+                    subtitle="Add someone when you give, receive or split an expense."
                   />
-                );
-              }}
-            />
-          </>
-        ) : null}
-        <GroupListPanel navigation={navigation} active={mode === 'Groups'} />
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel={mode === 'Groups' ? 'Add group' : 'Add person'}
-          onPress={() =>
-            mode === 'Groups'
-              ? navigation.navigate('GroupEdit')
-              : adding
-                ? dirty.discard(resetPerson)
-                : openPersonPanel()
-          }
-          android_ripple={{ color: colors.secondary }}
-          scaleTo={0.92}
-          containerStyle={styles.fab}
-          style={styles.fabInner}
+                }
+                renderItem={({ item }) => {
+                  const balances = item.balances;
+                  return (
+                    <ListRow
+                      card
+                      icon="person-outline"
+                      iconTone={peopleTone(balances)}
+                      title={item.name}
+                      subtitle={
+                        item.is_archived
+                          ? 'Archived'
+                          : peopleRelationship(balances)
+                      }
+                      onPress={() =>
+                        item.is_archived
+                          ? navigation.navigate('PersonDetail', {
+                              personId: item.id,
+                            })
+                          : openPerson(item.id)
+                      }
+                      right={
+                        balances.length ? (
+                          <View style={{ alignItems: 'flex-end' }}>
+                            {balances.map((balance) => (
+                              <MoneyText
+                                key={balance.currency}
+                                amount={balance.amountMinor}
+                                currency={balance.currency}
+                                type={
+                                  balance.amountMinor > 0
+                                    ? 'positive'
+                                    : 'negative'
+                                }
+                              />
+                            ))}
+                          </View>
+                        ) : undefined
+                      }
+                    />
+                  );
+                }}
+              />
+            </>
+          ) : null}
+          <GroupListPanel navigation={navigation} active={mode === 'Groups'} />
+        </MotionView>
+        <View
+          ref={fabArea}
+          collapsable={false}
+          pointerEvents="box-none"
+          style={StyleSheet.absoluteFill}
         >
-          <Ionicons
-            name={adding ? 'close' : 'add'}
-            size={28}
-            color={colors.surface}
-          />
-        </PressableScale>
+          <Animated.View
+            pointerEvents="box-none"
+            style={[
+              StyleSheet.absoluteFill,
+              { transform: [{ translateY: lift }] },
+            ]}
+          >
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel={
+                mode === 'Groups'
+                  ? 'Add group'
+                  : adding
+                    ? 'Close person form'
+                    : 'Add person'
+              }
+              onPress={() =>
+                mode === 'Groups'
+                  ? navigation.navigate('GroupEdit')
+                  : adding
+                    ? dirty.discard(resetPerson)
+                    : setAdding(true)
+              }
+              android_ripple={{ color: colors.secondary }}
+              scaleTo={0.92}
+              containerStyle={styles.fab}
+              style={styles.fabInner}
+            >
+              <SwapIcon
+                from="add"
+                to="close"
+                active={adding}
+                size={28}
+                color={colors.surface}
+              />
+            </PressableScale>
+          </Animated.View>
+        </View>
       </PeopleBalanceHeader>
     </Screen>
   );
@@ -507,8 +479,6 @@ export function PersonDetailScreen({ route, navigation }: any) {
   }, [history, currency, accountCurrency, mainCurrency]);
   const [scroll] = useState(() => new Animated.Value(0));
   const historyList = useRef<FlatList>(null);
-  const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState('');
   const [period, setPeriod] = useState('');
   const [limit, setLimit] = useState(40);
   const running = useMemo(
@@ -522,7 +492,7 @@ export function PersonDetailScreen({ route, navigation }: any) {
       ),
     [history],
   );
-  const matches = useMemo(() => {
+  function matchingHistory(query: string) {
     const term = query.trim().toLowerCase().replace(/,/g, '');
     if (!term && !period) return history;
     return history.filter(
@@ -540,15 +510,8 @@ export function PersonDetailScreen({ route, navigation }: any) {
           .toLowerCase()
           .includes(term),
     );
-  }, [history, query, period]);
-  const page = useMemo(() => matches.slice(0, limit), [matches, limit]);
-  const resetPage = () => {
-    setLimit(40);
-    historyList.current?.scrollToOffset({ offset: 0, animated: false });
-    scroll.setValue(0);
-    setSummaryCollapsed(false);
-    setSummaryInteractive(true);
-  };
+  }
+  const page = useMemo(() => history.slice(0, limit), [history, limit]);
   const [bodyHeight, setBodyHeight] = useState(0);
   const [summaryHeight, setSummaryHeight] = useState(0);
   const [controlsHeight, setControlsHeight] = useState(0);
@@ -689,7 +652,61 @@ export function PersonDetailScreen({ route, navigation }: any) {
   };
   return (
     <Screen>
-      <BackHeader title="Person details" />
+      <BackHeader
+        title="Person details"
+        action={
+          <InlineSearch label="Search history" onClose={() => setPeriod('')}>
+            {(query, close) => (
+              <>
+                <SelectField
+                  label="Month"
+                  showLabel={false}
+                  selectedId={period}
+                  value={
+                    period ? displayMonthYear(period + '-01') : 'All months'
+                  }
+                  rows={[['', 'All months'], ...periods]}
+                  onSelect={setPeriod}
+                />
+                <MotionView
+                  trigger={query + period}
+                  effect="rise"
+                  style={{ flex: 1 }}
+                >
+                  <FlatList
+                    keyboardShouldPersistTaps="handled"
+                    data={matchingHistory(query)}
+                    keyExtractor={(e) => e.id}
+                    ListEmptyComponent={
+                      <EmptyState title="No matching entries." />
+                    }
+                    renderItem={({ item }) => (
+                      <ListRow
+                        card
+                        title={item.title || peopleEntryDisplayLabel(item.type)}
+                        subtitle={item.occurred_on}
+                        right={
+                          <MoneyText
+                            amount={item.amount_minor}
+                            currency={entryCurrency(item)}
+                          />
+                        }
+                        onPress={() => {
+                          close();
+                          navigation.navigate('ActivityDetail', {
+                            kind: 'person',
+                            sourceId: item.id,
+                          });
+                        }}
+                      />
+                    )}
+                  />
+                </MotionView>
+              </>
+            )}
+          </InlineSearch>
+        }
+      />
       {/* Stays above the scrolling history, so the summary and its buttons keep their positions. */}
       <CurrencySwitch
         options={personCurrencies}
@@ -736,16 +753,10 @@ export function PersonDetailScreen({ route, navigation }: any) {
           keyboardShouldPersistTaps="handled"
           onEndReachedThreshold={0.5}
           onEndReached={() => {
-            if (limit < matches.length) setLimit((n) => n + 40);
+            if (limit < history.length) setLimit((n) => n + 40);
           }}
           keyExtractor={(item) => item.id}
-          ListEmptyComponent={
-            <EmptyState
-              title={
-                query || period ? 'No matching entries.' : 'No entries yet.'
-              }
-            />
-          }
+          ListEmptyComponent={<EmptyState title={'No entries yet.'} />}
           renderItem={({ item, index }) => (
             <HistoryRow
               entry={item}
@@ -900,54 +911,7 @@ export function PersonDetailScreen({ route, navigation }: any) {
                 title="History"
                 info="Search by title, date or amount. Tap or swipe left for details. Swipe right on a payment to prefill a new Give or Receive form. The balance shown is after each entry."
               />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Search and filter history"
-                accessibilityState={{ expanded: searching }}
-                onPress={() => {
-                  setSearching(!searching);
-                  setQuery('');
-                  setPeriod('');
-                  resetPage();
-                }}
-                style={{ padding: 12 }}
-              >
-                <Ionicons
-                  name={searching ? 'close' : 'search'}
-                  size={22}
-                  color={colors.primary}
-                />
-              </Pressable>
             </View>
-            <Reveal open={searching} origin="right">
-              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-                <View style={{ flex: 1 }}>
-                  <TextField
-                    placeholder="Search history"
-                    value={query}
-                    onChangeText={(v) => {
-                      setQuery(v);
-                      resetPage();
-                    }}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <SelectField
-                    label="Month"
-                    showLabel={false}
-                    selectedId={period}
-                    value={
-                      period ? displayMonthYear(period + '-01') : 'All months'
-                    }
-                    rows={[['', 'All months'], ...periods]}
-                    onSelect={(v) => {
-                      setPeriod(v);
-                      resetPage();
-                    }}
-                  />
-                </View>
-              </View>
-            </Reveal>
           </View>
         </Animated.View>
       </View>

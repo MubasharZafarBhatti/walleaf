@@ -8,7 +8,8 @@
 $keyDir = Join-Path $env:USERPROFILE ".android-keys"
 $keyFile = Join-Path $keyDir "expense-tracker-upload.jks"
 $alias = "expense-tracker"
-$keytool = Join-Path $env:USERPROFILE ".gradle\jdks\eclipse_adoptium-17-amd64-windows.2\bin\keytool.exe"
+$jdk = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { Join-Path $env:USERPROFILE ".gradle\jdks\eclipse_adoptium-17-amd64-windows.2" }
+$keytool = Join-Path $jdk "bin\keytool.exe"
 $gradleProps = Join-Path $env:USERPROFILE ".gradle\gradle.properties"
 
 if (Test-Path $keyFile) { Write-Host "A key already exists at $keyFile. Not overwriting it." -ForegroundColor Yellow; exit 1 }

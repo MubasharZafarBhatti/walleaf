@@ -283,7 +283,7 @@ export function PlannedPaymentDetailScreen({ route, navigation }: any) {
         <>
           {plan.status === 'ACTIVE' ? <PrimaryButton title={plannedRecordActionLabel(plan.type)} onPress={record} saving={actions.saving} /> : null}
           {plan.status === 'ACTIVE' ? <SecondaryButton title="Skip" onPress={skip} disabled={actions.saving} /> : null}
-          {plan.status !== 'ENDED' ? <SecondaryButton title="Edit" onPress={openEdit} disabled={actions.saving} /> : null}
+          {plan.status !== 'ENDED' ? <SecondaryButton expanded={editing} title="Edit" onPress={openEdit} disabled={actions.saving} /> : null}
           {plan.status === 'ACTIVE' ? <SecondaryButton title="Pause" onPress={pause} disabled={actions.saving} /> : null}
           {plan.status === 'PAUSED' ? <SecondaryButton title="Resume" onPress={resume} disabled={actions.saving} /> : null}
           <SecondaryButton title="Stop Tracking" onPress={stopTracking} disabled={actions.saving} />

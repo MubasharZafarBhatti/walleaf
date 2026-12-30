@@ -3,6 +3,8 @@ import { motionAllowed, watchPower, feedback, preferences, saveOption } from '..
 const mockSaveOption = jest.fn();
 const mockFeedback = jest.fn();
 jest.mock('react-native', () => ({
+  // Expo's lazy fetch module also resolves its native logger during Jest cleanup.
+  TurboModuleRegistry: jest.requireActual('react-native').TurboModuleRegistry,
   NativeModules: { WalleafDevice: {
     options: JSON.stringify({ theme: 'Midnight' }), batterySaver: true,
     save: (key:string,value:string) => mockSaveOption(key,value),

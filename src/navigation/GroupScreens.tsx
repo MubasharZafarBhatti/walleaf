@@ -92,7 +92,6 @@ function GroupTotals({ breakdown, fmt, onOpen, collectorRows, onCollector }: { b
 export function GroupListPanel({ navigation, active: visible = true }: any) {
   const { db, repo, groups, entries } = useAppData();
   const focused = useIsFocused();
-  const [query, setQuery] = useState('');
   const [archived, setArchived] = useState(false);
   const [rows, setRows] = useState<(GroupSnapshot & { perCurrency: GroupSnapshot[] })[]>([]);
   const [error, setError] = useState('');
@@ -119,14 +118,13 @@ export function GroupListPanel({ navigation, active: visible = true }: any) {
   }, [db, repo, groups, entries, focused, visible, version]);
   if (!visible) return null;
   return <View style={{ flex: 1 }}>
-    <TextField placeholder="Search groups..." value={query} onChangeText={setQuery} />
     {archivedCount > 0 ? <SecondaryButton title={viewingArchived ? 'Show active groups' : 'Show archived groups'} onPress={() => setArchived(!viewingArchived)} /> : null}
     {error ? <><Text accessibilityRole="alert" style={styles.muted}>{error}</Text><SecondaryButton title="Retry" onPress={() => setVersion((v) => v + 1)} /></> : null}
     <FlatList
-      data={rows.filter((row) => !!row.group.is_archived === viewingArchived && row.group.name.toLowerCase().includes(query.trim().toLowerCase()))}
+      data={rows.filter((row) => !!row.group.is_archived === viewingArchived)}
       refreshing={refreshing} onRefresh={() => { setRefreshing(true); setVersion((v) => v + 1); }} keyExtractor={(row) => row.group.id}
       showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 96 }}
-      ListEmptyComponent={<EmptyState title={loading ? 'Loading groups...' : error && !rows.length ? 'Groups unavailable.' : query.trim() ? 'No matching groups.' : viewingArchived ? 'No archived groups.' : 'No groups yet.'} />}
+      ListEmptyComponent={<EmptyState title={loading ? 'Loading groups...' : error && !rows.length ? 'Groups unavailable.' : viewingArchived ? 'No archived groups.' : 'No groups yet.'} />}
       renderItem={({ item }) => <ListRow card icon="people-outline" iconTone={!item.ambiguous && item.balanceMinor > 0 ? 'positive' : !item.ambiguous && item.balanceMinor < 0 ? 'negative' : 'neutral'} title={item.group.name} subtitle={`${item.members.length} member${item.members.length === 1 ? '' : 's'} | ${item.perCurrency.map((part) => `${groupPositionLabel(part)}${!part.ambiguous && part.balanceMinor ? ` ${formatMoney(Math.abs(part.balanceMinor), part.currency)}` : ''}`).join(' · ')}`} onPress={() => navigation.navigate('GroupDetail', { groupId: item.group.id })} />}
     />
   </View>;

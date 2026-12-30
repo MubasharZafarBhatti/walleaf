@@ -127,6 +127,7 @@ export function RefundPanel({
       )}
       {remaining > 0 && (
         <SecondaryButton
+          expanded={open}
           title={open ? 'Cancel refund' : 'Record refund'}
           disabled={form.saving}
           onPress={() => {

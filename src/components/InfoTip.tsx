@@ -1,9 +1,10 @@
+import { MotionView } from './Motion';
 import { AdaptiveText as Text } from './AdaptiveText';
 import { themedStyles , colors, elevation, spacing } from '../theme';
-import { motionAllowed } from '../features/device';
+import { Popup, usePopup } from './Popup';
 import { Ionicons } from '@expo/vector-icons';
 import { useRef, useState } from 'react';
-import { Modal, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 const ARROW = 8;
 const EDGE = spacing.lg;
@@ -19,7 +20,8 @@ export function InfoTip({ text, label }: { text: string; label?: string }) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [position, setPosition] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const open = () => anchor.current?.measureInWindow((x, y, width, height) => setPosition({ x, y, width, height }));
-  const close = () => setPosition(null);
+  const { ref: popupRef, dismiss: dismissPopup } = usePopup();
+  const close = () => dismissPopup(() => setPosition(null));
   const bubbleWidth = Math.min(screenWidth - EDGE * 2, 320);
   const centerX = position ? position.x + position.width / 2 : 0;
   const left = Math.max(EDGE, Math.min(centerX - bubbleWidth / 2, screenWidth - bubbleWidth - EDGE));
@@ -40,9 +42,9 @@ export function InfoTip({ text, label }: { text: string; label?: string }) {
         <Ionicons name="information-circle-outline" size={18} color={colors.muted} />
       </Pressable>
       {position ? (
-        <Modal visible transparent animationType={!motionAllowed() ? 'none' : 'fade'} statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
+        <Popup ref={popupRef} statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
           <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Close information" onPress={close} />
-          <View
+          <MotionView enter effect="pop"
             pointerEvents="box-none"
             accessibilityLiveRegion="polite"
             style={[
@@ -53,8 +55,8 @@ export function InfoTip({ text, label }: { text: string; label?: string }) {
           >
             <View style={[styles.arrow, { left: arrowLeft }, below ? { top: -ARROW } : { bottom: -ARROW }]} />
             <Text style={styles.text}>{text}</Text>
-          </View>
-        </Modal>
+          </MotionView>
+        </Popup>
       ) : null}
     </>
   );

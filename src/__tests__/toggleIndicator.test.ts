@@ -12,8 +12,8 @@ test('switches ease out in both directions, reverse immediately and skip motion 
     .spyOn(Animated, 'timing')
     .mockReturnValue({ start, stop, reset: jest.fn() });
   const prefs = jest
-    .spyOn(device, 'usePreferences')
-    .mockReturnValue({ ...device.preferences(), saver: false });
+    .spyOn(device, 'useMotion')
+    .mockReturnValue(true);
   const toggle = (checked: boolean) =>
     createElement(ToggleIndicator, { checked, disabled: false });
   let view: ReactTestRenderer | undefined;
@@ -31,7 +31,7 @@ test('switches ease out in both directions, reverse immediately and skip motion 
       expect(opts.easing!(1)).toBe(1);
     }
     expect(stop).toHaveBeenCalledTimes(1);
-    prefs.mockReturnValue({ ...device.preferences(), saver: true });
+    prefs.mockReturnValue(false);
     await act(async () => view!.update(toggle(true)));
     expect(stop).toHaveBeenCalledTimes(2);
     expect(start).toHaveBeenCalledTimes(2);

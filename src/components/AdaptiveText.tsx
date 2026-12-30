@@ -30,9 +30,13 @@ export function FontScaleProvider({ children }: { children: ReactNode }) {
   return <Scale.Provider value={scale}>{children}</Scale.Provider>;
 }
 
+export function useDisplayMetrics() {
+  const { width, fontScale } = useWindowDimensions();
+  return { width, fontScale: useContext(Scale) ?? fontScale };
+}
+
 export function useDisplayScale() {
-  const { fontScale } = useWindowDimensions();
-  return useContext(Scale) ?? fontScale;
+  return useDisplayMetrics().fontScale;
 }
 
 // Fabric can reuse a label's old measurements when Android changes scale in place.

@@ -1,5 +1,3 @@
-# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
-
 # dependencies
 node_modules/
 
@@ -12,11 +10,6 @@ expo-env.d.ts
 # Native
 .kotlin/
 *.orig.*
-*.jks
-*.p8
-*.p12
-*.key
-*.mobileprovision
 
 # Metro
 .metro-health-check*
@@ -28,11 +21,6 @@ yarn-error.*
 
 # macOS
 .DS_Store
-*.pem
-
-# local env files
-.env
-.env*.local
 
 # typescript
 *.tsbuildinfo
@@ -43,6 +31,7 @@ yarn-error.*
 
 # built apps (attach them to a GitHub Release instead of committing them)
 /release/
+/build/
 *.apk
 *.aab
 *.zip
@@ -52,6 +41,11 @@ yarn-error.*
 
 # editor settings
 /.vscode/
+/.idea/
+
+.history/
+*.jsonl
+/_animation_debug_bundle/
 
 # Private configuration, signing material and user data
 .env
@@ -79,6 +73,5 @@ GoogleService-Info.plist
 *.bak
 *.log
 *.rar
-*.zip
 uploads/
 backups/

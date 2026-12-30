@@ -263,15 +263,14 @@ export function SettingsScreen({ navigation }: any) {
         }
       />
       <SectionHeader title="Preferences" />
-      {['Appearance', 'Home', 'Privacy', 'Backups'].map((page, i) => (
+      {['Appearance', 'Privacy', 'Backups'].map((page, i) => (
         <ListRow
           card
           key={page}
           title={page}
           subtitle={
             [
-              'Theme, motion and touch',
-              'Shortcuts and sections',
+              'Theme, navigation, Home and widgets',
               'App lock and hidden amounts',
               'Automatic copies, export and restore',
             ][i]

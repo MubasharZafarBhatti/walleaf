@@ -1,4 +1,11 @@
-import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import {
   Animated,
   Easing,
@@ -43,10 +50,60 @@ export function useTravel(target: number, duration = 190, native = true) {
   return value;
 }
 
+// Mount a fresh overlay per presentation. Keep its native views alive until
+// the reverse animation finishes, even when dismissal interrupts the entrance.
+export function useOverlayMotion(
+  ready: boolean,
+  enterMs: number,
+  exitMs: number,
+) {
+  const [progress] = useState(() => new Animated.Value(0));
+  const enabled = useMotion();
+  const closing = useRef(false);
+  useLayoutEffect(() => {
+    if (!ready || closing.current) return;
+    if (!enabled) {
+      progress.setValue(1);
+      return;
+    }
+    const run = Animated.timing(progress, {
+      toValue: 1,
+      duration: enterMs,
+      easing: Easing.bezier(0.2, 0.72, 0.22, 1),
+      useNativeDriver: true,
+      isInteraction: false,
+    });
+    run.start();
+    return () => {
+      if (!closing.current) run.stop();
+    };
+  }, [progress, ready, enabled, enterMs]);
+  useLayoutEffect(() => () => progress.stopAnimation(), [progress]);
+  function leave(done: () => void) {
+    if (closing.current) return;
+    closing.current = true;
+    if (!enabled || !ready) {
+      done();
+      return;
+    }
+    Animated.timing(progress, {
+      toValue: 0,
+      duration: exitMs,
+      easing: Easing.bezier(0.4, 0, 0.4, 1),
+      useNativeDriver: true,
+      isInteraction: false,
+    }).start(({ finished }) => {
+      if (finished) done();
+    });
+  }
+  return { progress, leave };
+}
+
 // Animate the incoming content only. Never keep a previous balance, form or list mounted.
 export function MotionView({
   trigger,
   enter = false,
+  delay = 0,
   effect = 'fade',
   children,
   style,
@@ -54,7 +111,8 @@ export function MotionView({
 }: ViewProps & {
   trigger?: unknown;
   enter?: boolean;
-  effect?: 'fade' | 'pop' | 'slide' | 'rise';
+  delay?: number;
+  effect?: 'fade' | 'pop' | 'slide' | 'rise' | 'morph';
   children: ReactNode;
 }) {
   const enabled = useMotion();
@@ -77,56 +135,77 @@ export function MotionView({
     const run = Animated.timing(value, {
       toValue: 1,
       duration: 215,
+      delay,
       easing: easeOut,
       useNativeDriver: true,
       isInteraction: false,
     });
     run.start();
     return () => run.stop();
-  }, [enabled, value, trigger, effect, enter]);
-  const transform =
-    effect === 'slide'
-      ? [
-          {
-            translateX: value.interpolate({
-              inputRange: [0, 1],
-              outputRange: [14, 0],
-            }),
-          },
-        ]
-      : effect === 'pop'
+  }, [enabled, value, trigger, effect, enter, delay]);
+  // Reuse the native interpolation graph when the parent rerenders (typing,
+  // scrolling and palette updates do not change the animation geometry).
+  const animatedStyle = useMemo(() => {
+    const transform =
+      effect === 'morph'
         ? [
             {
-              scale: value.interpolate({
+              translateY: value.interpolate({
                 inputRange: [0, 1],
-                outputRange: [0.96, 1],
+                outputRange: [4, 0],
+              }),
+            },
+            {
+              scaleY: value.interpolate({
+                inputRange: [0, 0.8, 1],
+                outputRange: [0.74, 1.04, 1],
+              }),
+            },
+            {
+              scaleX: value.interpolate({
+                inputRange: [0, 1],
+                outputRange: [1.05, 1],
               }),
             },
           ]
-        : effect === 'rise'
+        : effect === 'slide'
           ? [
               {
-                translateY: value.interpolate({
+                translateX: value.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [10, 0],
+                  outputRange: [14, 0],
                 }),
               },
             ]
-          : undefined;
+          : effect === 'pop'
+            ? [
+                {
+                  scale: value.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.96, 1],
+                  }),
+                },
+              ]
+            : effect === 'rise'
+              ? [
+                  {
+                    translateY: value.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [10, 0],
+                    }),
+                  },
+                ]
+              : undefined;
+    return {
+      opacity: value.interpolate({
+        inputRange: [0, 1, 2],
+        outputRange: [effect === 'fade' ? 0.4 : 0, 1, 0],
+      }),
+      transform,
+    };
+  }, [value, effect]);
   return (
-    <Animated.View
-      {...props}
-      style={[
-        style,
-        {
-          opacity: value.interpolate({
-            inputRange: [0, 1, 2],
-            outputRange: [effect === 'fade' ? 0.4 : 0, 1, 0],
-          }),
-          transform,
-        },
-      ]}
-    >
+    <Animated.View {...props} style={[style, animatedStyle]}>
       {children}
     </Animated.View>
   );
@@ -147,9 +226,13 @@ export function Reveal({
   open,
   children,
   origin = 'center',
+  lateral = false,
+  keepMounted = false,
 }: {
   open: boolean;
   children: ReactNode;
+  lateral?: boolean;
+  keepMounted?: boolean;
   origin?: 'left' | 'center' | 'right';
 }) {
   const enabled = useMotion();
@@ -194,8 +277,9 @@ export function Reveal({
     };
   }, [enabled, open, progress]);
 
-  if (!open && (!enabled || !height || phase === 'closed')) return null;
-  const moving = enabled && (phase === 'moving' || !open || phase === 'closed');
+  if (!open && !keepMounted && (!enabled || !height || phase === 'closed'))
+    return null;
+  const moving = !open || (enabled && phase !== 'open');
   return (
     <Animated.View
       pointerEvents={open ? 'auto' : 'none'}
@@ -227,6 +311,12 @@ export function Reveal({
             }),
             transform: [
               {
+                translateX: progress.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [lateral ? (open ? 36 : -20) : 0, 0],
+                }),
+              },
+              {
                 translateY: progress.interpolate({
                   inputRange: [0, 1],
                   outputRange: [-12, 0],
@@ -235,14 +325,14 @@ export function Reveal({
               {
                 scale: progress.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [0.94, 1],
+                  outputRange: [lateral ? 0.76 : 0.94, 1],
                 }),
               },
             ],
           },
         ]}
       >
-        <PanelContent open={open}>{children}</PanelContent>
+        <PanelContent open={open || keepMounted}>{children}</PanelContent>
       </Animated.View>
     </Animated.View>
   );

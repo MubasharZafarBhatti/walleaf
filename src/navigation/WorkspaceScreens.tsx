@@ -1,7 +1,8 @@
-import {forecast} from '../services/finance/Forecast';
+import { forecast } from '../services/finance/Forecast';
 import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { FlatList, View } from 'react-native';
+import { InlineSearch } from '../components/InlineSearch';
+import { MotionView } from '../components/Motion';
 import { AdaptiveText as Text } from '../components/AdaptiveText';
 import {
   AppHeader,
@@ -11,10 +12,8 @@ import {
   MoneyText,
   Screen,
   SecondaryButton,
-  SectionHeader,
-  TextField,
 } from '../components/common';
-import { BackHeader, FormScreen } from '../components/forms';
+import { FormScreen } from '../components/forms';
 import { Segments } from '../components/Segments';
 import { CurrencySwitch } from '../components/CurrencyView';
 import { useAppDialog } from '../components/dialogs/AppDialogProvider';
@@ -28,24 +27,12 @@ import {
 } from '../services/finance/TransactionService';
 import {
   listActivity,
+  type ActivityFilters,
   type ActivityRow,
 } from '../services/activity/ActivityService';
 import { addDays, displayFullDate, todayLocal } from '../utils/date';
 import { colors, spacing } from '../theme';
 import type { Transaction } from '../types/models';
-
-export function SearchButton({ navigation }: any) {
-  return (
-    <Pressable
-      accessibilityLabel="Search Walleaf"
-      accessibilityRole="button"
-      style={{ padding: 12 }}
-      onPress={() => navigation.navigate('GlobalSearch')}
-    >
-      <Ionicons name="search-outline" color={colors.primary} size={22} />
-    </Pressable>
-  );
-}
 
 function useUpcoming() {
   const { plannedPayments, subscriptions, currency } = useCurrencyData();
@@ -143,9 +130,18 @@ export function PlanScreen({ navigation }: any) {
   const { goals, currency } = useCurrencyData();
   const items = useUpcoming();
   const [limit, setLimit] = useState(10);
-  const {plannedPayments,subscriptions}=useCurrencyData();
-  const week=useMemo(()=>forecast(plannedPayments,subscriptions,currentDateKey,addDays(currentDateKey,6)),[plannedPayments,subscriptions,currentDateKey]);
-  const total=(income:boolean)=>income?week.income:week.expenses;
+  const { plannedPayments, subscriptions } = useCurrencyData();
+  const week = useMemo(
+    () =>
+      forecast(
+        plannedPayments,
+        subscriptions,
+        currentDateKey,
+        addDays(currentDateKey, 6),
+      ),
+    [plannedPayments, subscriptions, currentDateKey],
+  );
+  const total = (income: boolean) => (income ? week.income : week.expenses);
   const activeGoals = goals.filter((g) => !g.is_archived);
   return (
     <Screen scroll>
@@ -162,19 +158,45 @@ export function PlanScreen({ navigation }: any) {
       {tab === 'Upcoming' ? (
         <>
           <Card>
-            <Text style={{ color: colors.text, fontSize: 18, fontWeight: '600' }}>Next 7 days</Text>
-            {week.overdue>0&&<View style={{flexDirection:'row',justifyContent:'space-between'}}><Text style={{color:colors.negative}}>Overdue bills</Text><MoneyText amount={week.overdue} currency={currency}/></View>}
+            <Text
+              style={{ color: colors.text, fontSize: 18, fontWeight: '600' }}
+            >
+              Next 7 days
+            </Text>
+            {week.overdue > 0 && (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <Text style={{ color: colors.negative }}>Overdue bills</Text>
+                <MoneyText amount={week.overdue} currency={currency} />
+              </View>
+            )}
             <View
               style={{ flexDirection: 'row', gap: spacing.md, marginTop: 8 }}
             >
               <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.muted, fontSize: 13, marginBottom: 4 }}>Bills due</Text>
-                <MoneyText style={{fontSize:18}} amount={total(false)} currency={currency} />
+                <Text
+                  style={{ color: colors.muted, fontSize: 13, marginBottom: 4 }}
+                >
+                  Bills due
+                </Text>
+                <MoneyText
+                  style={{ fontSize: 18 }}
+                  amount={total(false)}
+                  currency={currency}
+                />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.muted, fontSize: 13, marginBottom: 4 }}>Income due</Text>
+                <Text
+                  style={{ color: colors.muted, fontSize: 13, marginBottom: 4 }}
+                >
+                  Income due
+                </Text>
                 <MoneyText
-                  style={{fontSize:18}}
+                  style={{ fontSize: 18 }}
                   amount={total(true)}
                   type="positive"
                   currency={currency}
@@ -248,135 +270,191 @@ export function PlanScreen({ navigation }: any) {
   );
 }
 
-export function GlobalSearchScreen({ navigation }: any) {
+type SearchOptions = {
+  navigation: any;
+  scope?: 'all' | 'people' | 'activity';
+  filters?: ActivityFilters;
+  onPerson?: (id: string) => void;
+};
+
+export function SearchButton(props: SearchOptions) {
+  const people = props.scope === 'people';
+  const activity = props.scope === 'activity';
+  return (
+    <InlineSearch
+      label={
+        people
+          ? 'Search people and groups'
+          : activity
+            ? 'Search activity'
+            : 'Search Walleaf'
+      }
+      placeholder={
+        people ? 'Person or group name' : 'Name, note, date or amount'
+      }
+    >
+      {(query, close) => (
+        <SearchResults {...props} query={query} close={close} />
+      )}
+    </InlineSearch>
+  );
+}
+
+export function SearchResults({
+  navigation,
+  query,
+  scope = 'all',
+  filters,
+  close,
+  onPerson,
+}: SearchOptions & { query: string; close: () => void }) {
   const { accounts, people, groups, db, entries, transactions } = useAppData();
-  const [query, set] = useState('');
-  const [rows, show] = useState<ActivityRow[]>([]);
-  const [error, fail] = useState(false);
-  const [loading, busy] = useState(false);
-  const [limit, more] = useState(30);
   const term = query.trim().toLowerCase();
+  // Keep the list and matching row keys alive across keystrokes. A pending
+  // response for an older term must never become visible in the new query.
+  const [page, setPage] = useState({ term, limit: 30 });
+  const limit = page.term === term ? page.limit : 30;
+  const [result, setResult] = useState<{
+    term: string;
+    limit: number;
+    rows: ActivityRow[];
+    error?: boolean;
+  }>();
+  const fetchRows = !!term && scope !== 'people' && !!db;
+  const current = fetchRows && result?.term === term ? result : undefined;
+  const rows = current?.rows ?? [];
+  const error = current?.error;
+  const loading = fetchRows && current?.limit !== limit;
   useEffect(() => {
-    show([]);
-    fail(false);
-    busy(!!term);
-    if (!db || !term) return;
-    let current = true;
+    if (!db || !fetchRows) return;
+    let live = true;
     const timer = setTimeout(() => {
-      void listActivity(db, { query: term, limit })
-        .then((v) => {
-          if (current) show(v);
-        })
-        .catch(() => {
-          if (current) fail(true);
-        })
-        .finally(() => {
-          if (current) busy(false);
-        });
-    }, 180);
+      void listActivity(db, { ...filters, query: term, limit }).then(
+        (data) => {
+          if (live) setResult({ term, limit, rows: data });
+        },
+        () => {
+          if (live) setResult({ term, limit, rows: [], error: true });
+        },
+      );
+    }, 145);
     return () => {
-      current = false;
+      live = false;
       clearTimeout(timer);
     };
-  }, [db, term, entries, transactions, groups, limit]);
-  const matches = (name: string) => name.toLowerCase().includes(term);
-  const links = !term
-    ? []
-    : [
-        ...accounts
-          .filter((a) => matches(a.name))
-          .map((a) => ({
-            name: a.name,
+  }, [db, term, fetchRows, limit, filters, entries, transactions, groups]);
+
+  const links = useMemo(() => {
+    if (!term || scope === 'activity') return [];
+    const matches = (item: { name: string }) =>
+      item.name.toLowerCase().includes(term);
+    return [
+      ...(scope === 'all'
+        ? accounts.filter(matches).map((a) => ({
+            key: 'a' + a.id,
+            title: a.name,
             type: 'Account',
             open: () =>
               navigation.navigate('AccountDetail', { accountId: a.id }),
-          })),
-        ...people
-          .filter((p) => matches(p.name))
-          .map((p) => ({
-            name: p.name,
-            type: 'Person',
-            open: () => navigation.navigate('PersonDetail', { personId: p.id }),
-          })),
-        ...groups
-          .filter((g) => matches(g.name))
-          .map((g) => ({
-            name: g.name,
-            type: 'Group',
-            open: () => navigation.navigate('GroupDetail', { groupId: g.id }),
-          })),
-      ];
+          }))
+        : []),
+      ...people.filter(matches).map((p) => ({
+        key: 'p' + p.id,
+        title: p.name,
+        type: 'Person',
+        open: () =>
+          onPerson
+            ? onPerson(p.id)
+            : navigation.navigate('PersonDetail', { personId: p.id }),
+      })),
+      ...groups.filter(matches).map((g) => ({
+        key: 'g' + g.id,
+        title: g.name,
+        type: 'Group',
+        open: () => navigation.navigate('GroupDetail', { groupId: g.id }),
+      })),
+    ];
+  }, [term, scope, accounts, people, groups, navigation, onPerson]);
+  const hint =
+    scope === 'people'
+      ? 'Find people and groups'
+      : scope === 'activity'
+        ? 'Search your filtered activity'
+        : 'Find accounts, people, groups and activity';
+  // No virtualized list, footer or row subscriptions on an empty search.
+  if (!term) return <EmptyState title={hint} />;
   return (
-    <Screen>
-      <BackHeader title="Search Walleaf" />
-      <TextField
-        autoFocus
-        placeholder="Name, note, category, date or amount"
-        value={query}
-        onChangeText={(v) => {
-          set(v);
-          more(30);
-        }}
-      />
-      <FlatList
-        keyboardShouldPersistTaps="handled"
-        data={rows}
-        keyExtractor={(r) => r.id}
-        ListHeaderComponent={
-          <>
-            {links.map((l, i) => (
-              <ListRow
-                card
-                key={i}
-                title={l.name}
-                subtitle={l.type}
-                onPress={l.open}
-              />
-            ))}
-            {rows.length > 0 && <SectionHeader title="Activity" />}
-          </>
-        }
-        ListEmptyComponent={
-          error ? (
-            <EmptyState title="Could not load activity" />
-          ) : loading ? (
-            <EmptyState title="Searching…" />
-          ) : links.length ? null : (
-            <EmptyState
-              title={
-                term
-                  ? 'No matches'
-                  : 'Find accounts, people, groups and activity'
-              }
-            />
-          )
-        }
-        ListFooterComponent={
-          rows.length >= limit ? (
-            <SecondaryButton
-              title="More results"
-              onPress={() => more(limit + 30)}
-            />
-          ) : null
-        }
-        renderItem={({ item }) => (
-          <ListRow
-            card
-            title={item.title}
-            subtitle={displayFullDate(item.occurred_on) + ' · ' + item.label}
-            right={
-              <MoneyText amount={item.amount_minor} currency={item.currency} />
-            }
-            onPress={() =>
-              navigation.navigate('ActivityDetail', {
-                kind: item.kind,
-                sourceId: item.source_id,
-              })
-            }
+    <FlatList<ActivityRow | (typeof links)[number]>
+      initialNumToRender={8}
+      maxToRenderPerBatch={8}
+      windowSize={5}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      data={[...links, ...rows]}
+      keyExtractor={(r) => ('key' in r ? r.key : 'row' + r.id)}
+      ListEmptyComponent={
+        loading || error ? null : <EmptyState title="No matches" />
+      }
+      ListFooterComponent={
+        error ? (
+          <EmptyState title="Could not load activity" />
+        ) : loading ? (
+          <EmptyState title="Searching…" />
+        ) : rows.length >= limit ? (
+          <SecondaryButton
+            title="More results"
+            onPress={() => setPage({ term, limit: limit + 30 })}
           />
-        )}
-      />
-    </Screen>
+        ) : null
+      }
+      renderItem={({ item, index }) => {
+        const row =
+          'open' in item ? (
+            <ListRow
+              card
+              title={item.title}
+              subtitle={item.type}
+              icon={
+                item.type === 'Person'
+                  ? 'person-outline'
+                  : item.type === 'Group'
+                    ? 'people-outline'
+                    : 'wallet-outline'
+              }
+              onPress={() => {
+                close();
+                item.open();
+              }}
+            />
+          ) : (
+            <ListRow
+              card
+              title={item.title}
+              subtitle={displayFullDate(item.occurred_on) + ' · ' + item.label}
+              right={
+                <MoneyText
+                  amount={item.amount_minor}
+                  currency={item.currency}
+                />
+              }
+              onPress={() => {
+                close();
+                navigation.navigate('ActivityDetail', {
+                  kind: item.kind,
+                  sourceId: item.source_id,
+                });
+              }}
+            />
+          );
+        return index < 5 ? (
+          <MotionView enter effect="rise" delay={index * 24}>
+            {row}
+          </MotionView>
+        ) : (
+          row
+        );
+      }}
+    />
   );
 }
 

@@ -15,7 +15,7 @@ import { Easing, Animated, Pressable, StyleSheet, type PressableProps, type Styl
 export function PressableScale({
   children,
   containerStyle,
-  scaleTo = 0.97,
+  scaleTo = 0.98,
   onPressIn,
   onPressOut,
   ...props
@@ -25,7 +25,7 @@ export function PressableScale({
   useEffect(() => { if (!enabled) scale.setValue(1); }, [enabled, scale]);
   const animate = (toValue: number) => {
     if (!enabled) { scale.setValue(1); return; }
-    Animated.timing(scale, { toValue, useNativeDriver: true, duration: toValue === 1 ? 155 : 85, easing: Easing.out(Easing.cubic), isInteraction:false }).start();
+    Animated.timing(scale, { toValue, useNativeDriver: true, duration: toValue === 1 ? 140 : 75, easing: Easing.out(Easing.cubic), isInteraction:false }).start();
   };
   return (
     <Animated.View style={[containerStyle, rippleClip(props), { transform: [{ scale }] }]}>

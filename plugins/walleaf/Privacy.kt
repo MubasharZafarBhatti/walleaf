@@ -1,7 +1,6 @@
 package com.mubashar.expensetracker
 
 import android.app.*
-import android.appwidget.*
 import android.content.*
 import android.hardware.biometrics.BiometricPrompt
 import android.os.*
@@ -78,26 +77,4 @@ class UnlockActivity : Activity() {
         if (request == 99 && result == RESULT_OK) accepted()
     }
     override fun onDestroy() { cancellation?.cancel(); super.onDestroy() }
-}
-
-// Static shortcuts never query the ledger or perform periodic work.
-class WalleafWidget : AppWidgetProvider() {
-    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        for (id in ids) {
-            val views = RemoteViews(context.packageName,R.layout.walleaf_widget)
-            val theme = context.widgetTheme()
-            views.setInt(R.id.shortcut_root, "setBackgroundResource", theme.surface)
-            views.setTextColor(R.id.launch_wallet, theme.text)
-            views.setTextColor(R.id.add_expense, theme.primary)
-            for ((button, destination) in listOf(R.id.launch_wallet to "home", R.id.add_expense to "expense")) {
-                val intent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    putExtra("walleaf_shortcut",destination)
-                }
-                views.setOnClickPendingIntent(button,PendingIntent.getActivity(context,button,intent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            }
-            manager.updateAppWidget(id,views)
-        }
-    }
 }

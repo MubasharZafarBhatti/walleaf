@@ -5,7 +5,7 @@ import type { MaterialTopTabBarProps } from '@react-navigation/material-top-tabs
 import { GlassTabs } from '../navigation/GlassTabs';
 import { MoreScreen, OptionsScreen } from '../navigation/SettingsScreens';
 import { ListRow } from '../components/common';
-import { saveOption } from '../features/device';
+import { chooseTheme, preferences, device, saveOption } from '../features/device';
 import { palettes } from '../theme/palettes';
 import { applyPalette, colors, tones } from '../theme';
 
@@ -30,6 +30,15 @@ jest.mock('../components/dialogs/AppDialogProvider', () => ({
   useAppDialog: () => ({}),
 }));
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
+
+test('Rapid changes repaint immediately, save in order and keep the last choice',async()=>{
+  const save=jest.mocked(device!.save);
+  save.mockClear();
+  const pending=['Ocean','Sand','Sage'].map(name=>chooseTheme(name,0,0,applyPalette));
+  expect(preferences().theme).toBe('Sage');
+  await Promise.all(pending);
+  expect(save.mock.calls.map(call=>call[1])).toEqual(['Ocean','Sand','Sage']);
+});
 
 test('the six palettes keep text legible on cards, buttons and selected controls', () => {
   const luminance = (hex: string) => {

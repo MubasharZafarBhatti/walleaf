@@ -23,7 +23,29 @@ class WeekWidget : AppWidgetProvider() {
         refresh(context)
     }
 
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != context.packageName + ".TOGGLE_WEEK") {
+            super.onReceive(context, intent)
+            return
+        }
+        val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        val provider = ComponentName(context, WeekWidget::class.java)
+        if (id !in AppWidgetManager.getInstance(context).getAppWidgetIds(provider) || hidden(context)) return
+        val key = id.toString()
+        val modes = options(context)
+        modes.edit().putBoolean(key, !modes.getBoolean(key, false)).apply()
+        refresh(context)
+    }
+
+    override fun onDeleted(context: Context, ids: IntArray) {
+        val edit = options(context).edit()
+        ids.forEach { edit.remove(it.toString()) }
+        edit.apply()
+    }
+
     companion object {
+        private fun options(context: Context) =
+            context.getSharedPreferences("walleaf_week_view", Context.MODE_PRIVATE)
         private fun cache(context: Context) = AtomicFile(File(context.noBackupFilesDir, "week.json"))
 
         private fun hidden(context: Context): Boolean {
@@ -58,28 +80,43 @@ class WeekWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val privateMode = hidden(context)
             val theme = context.widgetTheme()
-            val views = if (privateMode) null else runCatching {
+            val snapshot = if (privateMode) null else runCatching {
                 val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                val data = JSONObject(String(cache(context).readFully(), Charsets.UTF_8)).getJSONObject(date)
-                render(context, data, theme)
+                JSONObject(String(cache(context).readFully(), Charsets.UTF_8)).getJSONObject(date)
             }.getOrNull()
-            // Replace the entire tree, including chart accessibility labels.
-            val result = views ?: RemoteViews(context.packageName, R.layout.week_widget).apply {
-                setTextViewText(R.id.week_total, if (privateMode) "Amounts hidden" else "Open Walleaf")
-                setTextViewText(R.id.week_change, if (privateMode) "Open Walleaf for details" else "Tap to update this week")
-                setViewVisibility(R.id.week_chart, View.GONE)
+            val modes = options(context)
+            for (id in ids) {
+                val calendar = modes.getBoolean(id.toString(), false)
+                val data = snapshot?.optJSONObject(if (calendar) "calendar" else "rolling")
+                val views = data?.let { runCatching { render(context, it, theme) }.getOrNull() }
+                val result = views ?: RemoteViews(context.packageName, R.layout.week_widget).apply {
+                    setTextViewText(R.id.week_total, if (privateMode) "Amounts hidden" else "Open Walleaf")
+                    setTextViewText(R.id.week_change, if (privateMode) "Open Walleaf for details" else "Tap to refresh spending")
+                    removeAllViews(R.id.week_chart)
+                    setViewVisibility(R.id.week_chart, View.GONE)
+                }
+                result.setInt(R.id.week_root, "setBackgroundResource", theme.surface)
+                result.setTextViewText(R.id.week_heading, if (calendar) "This week" else "Last 7 days")
+                result.setTextColor(R.id.week_heading, theme.text)
+                result.setTextColor(R.id.week_total, theme.text)
+                result.setTextColor(R.id.week_change, theme.primary)
+                result.setViewVisibility(R.id.week_toggle, if (views != null) View.VISIBLE else View.GONE)
+                result.setTextViewText(R.id.week_toggle, if (calendar) "←" else "→")
+                result.setContentDescription(R.id.week_toggle, if (calendar) "Show last 7 days" else "Show this week")
+                result.setTextColor(R.id.week_toggle, theme.primary)
+                val toggle = Intent(context, WeekWidget::class.java).apply {
+                    action = context.packageName + ".TOGGLE_WEEK"
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                result.setOnClickPendingIntent(R.id.week_toggle, PendingIntent.getBroadcast(context, id, toggle, flags))
+                val open = Intent(context, MainActivity::class.java).apply {
+                    setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    if (views != null) putExtra("walleaf_shortcut", if (calendar) "week" else "week_rolling")
+                }
+                result.setOnClickPendingIntent(R.id.week_root, PendingIntent.getActivity(context, id, open, flags))
+                manager.updateAppWidget(id, result)
             }
-            result.setInt(R.id.week_root, "setBackgroundResource", theme.surface)
-            result.setTextColor(R.id.week_heading, theme.text)
-            result.setTextColor(R.id.week_total, theme.text)
-            result.setTextColor(R.id.week_change, theme.primary)
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                if (views != null) putExtra("walleaf_shortcut", "week")
-            }
-            result.setOnClickPendingIntent(R.id.week_root, PendingIntent.getActivity(
-                context, R.id.week_root, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-            manager.updateAppWidget(ids, result)
         }
 
         private fun render(context: Context, data: JSONObject, theme: WidgetTheme): RemoteViews {
@@ -93,9 +130,14 @@ class WeekWidget : AppWidgetProvider() {
                 val day = days.getJSONObject(i)
                 val column = RemoteViews(context.packageName, R.layout.week_day)
                 column.setTextViewText(R.id.week_label, day.getString("label"))
+                column.setTextViewText(R.id.week_date, day.getString("stamp"))
+                column.setTextViewText(R.id.week_value, day.getString("value"))
                 column.setContentDescription(R.id.week_column, day.getString("description"))
                 val today = day.optBoolean("today")
-                column.setTextColor(R.id.week_label, if (today) theme.primary else theme.muted)
+                val ink = if (today) theme.primary else theme.text
+                column.setTextColor(R.id.week_label, ink)
+                column.setTextColor(R.id.week_date, if (today) theme.primary else theme.muted)
+                column.setTextColor(R.id.week_value, ink)
                 column.setInt(R.id.today_mark, "setBackgroundColor", theme.primary)
                 column.setViewVisibility(R.id.today_mark, if (today) View.VISIBLE else View.INVISIBLE)
                 column.setImageViewBitmap(R.id.week_bar, bar(day.getDouble("fraction").toFloat(), today, theme))
@@ -114,7 +156,7 @@ class WeekWidget : AppWidgetProvider() {
                     else -> theme.secondary
                 }
             }
-            val height = if (fraction == 0f) 6f else (kotlin.math.abs(fraction) * 240).coerceIn(12f, 240f)
+            val height = if (fraction == 0f) 6f else (kotlin.math.abs(fraction) * 240).coerceIn(3f, 240f)
             Canvas(image).drawRoundRect(0f, 240f - height, 96f, 240f, 21f, 21f, paint)
             return image
         }

@@ -45,6 +45,8 @@ export function Segments<T extends string>({
         <Pressable
           key={option}
           accessibilityRole="tab"
+          accessibilityLabel={option}
+          android_ripple={{ color: tones.pressed, borderless: false }}
           accessibilityState={{ selected: selected === option }}
           onPress={() => {
             if (selected !== option) {

@@ -1,21 +1,26 @@
 import { Reveal } from '../components/Motion';
-import { useState } from 'react';
-import { AdaptiveText as Text } from '../components/AdaptiveText';
-import { Pressable, View } from 'react-native';
-import { Card, ListRow } from '../components/common';
+import { useEffect, useState } from 'react';
+import { ThemePicker } from './ThemePicker';
+import { Ionicons } from '@expo/vector-icons';
+import { Card, ListRow, SectionHeader } from '../components/common';
 import { SelectField, FormScreen } from '../components/forms';
 import { useAppDialog } from '../components/dialogs/AppDialogProvider';
 import { useAppData } from '../hooks/useAppData';
 import { localNotificationApi } from '../services/notifications/LocalNotificationApi';
-import { applyPalette, spacing } from '../theme';
-import { palettes, type ThemeName } from '../theme/palettes';
+import { applyPalette, colors } from '../theme';
 import {
   homeSections,
   selectedSections,
   selectedShortcuts,
   shortcuts,
 } from './homeOptions';
-import { device, saveOption, usePreferences, useThemeName } from './device';
+import {
+  chooseTheme,
+  device,
+  saveOption,
+  usePreferences,
+  useThemeName,
+} from './device';
 
 export function UpcomingScreen({ navigation }: any) {
   useThemeName();
@@ -44,19 +49,115 @@ export async function disableBackupReminder() {
   await saveOption('reminder', 'no');
 }
 
-const backupId = 'walleaf-weekly-backup';
-export function DeviceSettings({
-  page,
+const launcherActions = [
+  {
+    id: 'add',
+    title: 'Add',
+    icon: 'add-outline',
+    subtitle: 'Choose Expense or Income',
+  },
+  {
+    id: 'split',
+    title: 'Split',
+    icon: 'receipt-outline',
+    subtitle: 'Split an expense',
+  },
+  {
+    id: 'people',
+    title: 'People',
+    icon: 'people-outline',
+    subtitle: 'See people and groups',
+  },
+] as const;
+
+function AndroidShortcuts() {
+  const [open, setOpen] = useState(false);
+  const { showDialog } = useAppDialog();
+  async function pin(id: string) {
+    const requested = await device?.pinShortcut?.(id).catch(() => false);
+    if (!requested)
+      showDialog({
+        title: 'Try the Walleaf icon',
+        message:
+          'Long-press Walleaf on your home screen. If your launcher shows shortcuts, hold one and drag it into place.',
+      });
+  }
+  return (
+    <>
+      <ListRow
+        card
+        icon="apps-outline"
+        title="App icon shortcuts"
+        subtitle={
+          open ? 'Tap an action to pin it.' : 'Pin actions to your home screen.'
+        }
+        expanded={open}
+        onPress={() => setOpen(!open)}
+      />
+      <Reveal open={open}>
+        <Card>
+          {launcherActions.map(({ id, title, icon, subtitle }) => (
+            <ListRow
+              key={id}
+              icon={icon}
+              title={title}
+              subtitle={subtitle}
+              right={
+                <Ionicons name="pin-outline" size={18} color={colors.primary} />
+              }
+              onPress={() => void pin(id)}
+            />
+          ))}
+        </Card>
+      </Reveal>
+    </>
+  );
+}
+
+// Prime the preview grid once after the route transition.
+function ThemePanel({
+  current,
+  children,
 }: {
-  page: 'Home' | 'Appearance' | 'Privacy';
+  current: string;
+  children: React.ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
+  const [prepared, prepare] = useState(false);
+  useEffect(() => {
+    if (prepared) return;
+    if (open) {
+      prepare(true);
+      return;
+    }
+    const id = setTimeout(() => prepare(true), 350);
+    return () => clearTimeout(id);
+  }, [open, prepared]);
+  return (
+    <>
+      <ListRow
+        card
+        icon="color-palette-outline"
+        title="Theme"
+        expanded={open}
+        subtitle={current}
+        onPress={() => setOpen((v) => !v)}
+      />
+      <Reveal keepMounted open={open}>
+        {prepared || open ? children : null}
+      </Reveal>
+    </>
+  );
+}
+
+const backupId = 'walleaf-weekly-backup';
+export function DeviceSettings({ page }: { page: 'Appearance' | 'Privacy' }) {
   const prefs = usePreferences();
   const { db } = useAppData();
-  const { showDialog } = useAppDialog();
+  const { showDialog, confirm } = useAppDialog();
   const panels = selectedSections(prefs.homeSection);
   const selected = selectedShortcuts(prefs.quick);
   const [busy, setBusy] = useState(false);
-  const [choosing, setChoosing] = useState(false);
   async function change(
     key: Exclude<keyof typeof prefs, 'saver'>,
     value: string,
@@ -64,11 +165,7 @@ export function DeviceSettings({
     if (busy || value === prefs[key]) return;
     setBusy(true);
     try {
-      await saveOption(
-        key,
-        value,
-        key === 'theme' ? () => applyPalette(value) : undefined,
-      );
+      await saveOption(key, value);
       if ((key === 'lock' || key === 'masked') && db)
         await (
           await import('../services/notifications/NotificationService')
@@ -82,53 +179,54 @@ export function DeviceSettings({
       setBusy(false);
     }
   }
+  async function addWeekWidget() {
+    const manual =
+      'Long-press an empty area on your home screen, open Widgets, then drag Walleaf’s This week widget into place.';
+    const proceed = await confirm({
+      title: 'Add This week widget',
+      message:
+        'When Android asks, wait for the countdown to finish and tap Add. If no prompt appears, add it manually.\n\n' +
+        manual,
+      cancelText: 'Cancel',
+      confirmText: 'Ask Android',
+    });
+    if (!proceed) return;
+    // Let the confirmation modal close before Android takes focus.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
+    const requested = await device?.pinWeek?.().catch(() => false);
+    if (!requested)
+      showDialog({ title: 'Add the widget manually', message: manual });
+  }
   if (page === 'Appearance')
     return (
       <>
-        <ListRow
-          card
-          icon="color-palette-outline"
-          title="Theme"
-          expanded={choosing}
-          subtitle={prefs.theme}
-          onPress={() => setChoosing(!choosing)}
+        <ThemePanel current={prefs.theme}>
+          <ThemePicker
+            current={prefs.theme}
+            choose={(name, x, y) =>
+              void chooseTheme(name, x, y, applyPalette).catch(() =>
+                showDialog({
+                  title: 'Could not save theme',
+                  message: 'Please choose the theme again.',
+                }),
+              )
+            }
+          />
+        </ThemePanel>
+        <SelectField
+          label="Bottom navigation"
+          value={
+            prefs.navigationStyle === 'glass' ? 'Glass island' : 'Standard'
+          }
+          selectedId={prefs.navigationStyle}
+          rows={[
+            ['standard', 'Standard'],
+            ['glass', 'Glass island'],
+          ]}
+          onSelect={(value) => void change('navigationStyle', value)}
         />
-        <Reveal open={choosing} origin="left">
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-            {(Object.keys(palettes) as ThemeName[]).map((name) => {
-              const [background, surface, primary, ink, , border, , bars] = palettes[name];
-              const selected = prefs.theme === name;
-              return (
-                <Pressable
-                  key={name}
-                  disabled={busy}
-                  accessibilityRole="radio"
-                  accessibilityLabel={name}
-                  accessibilityState={{ checked: prefs.theme === name }}
-                  onPress={() => void change('theme', name)}
-                  style={{
-                    width: '48%',
-                    margin: '1%',
-                    borderRadius: 16,
-                    padding: spacing.md,
-                    backgroundColor: background,
-                    borderColor: selected ? primary : border,
-                    borderWidth: 2,
-                  }}
-                >
-                  <View accessible={false} importantForAccessibility="no-hide-descendants"
-                    style={{flexDirection:'row',alignItems:'flex-end',gap:4,padding:8,borderRadius:8,backgroundColor:surface,marginBottom:8}}>
-                    {[8,16,12,20,16,8,12].map((height,index)=><View key={index} style={{flex:1,height,borderRadius:3,backgroundColor:index===6?primary:bars}}/>)}
-                  </View>
-                  <Text style={{ color: ink, fontWeight: '600' }}>
-                    {name}
-                    {prefs.theme === name ? ' ✓' : ''}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </Reveal>
         <ListRow
           card
           title="Touch feedback"
@@ -153,13 +251,9 @@ export function DeviceSettings({
           }
           icon="sparkles-outline"
         />
-      </>
-    );
-  if (page === 'Home')
-    return (
-      <>
+        <SectionHeader title="Home" />
         <SelectField
-          label="Home shortcuts"
+          label="In-app shortcuts"
           value={['Add', 'Split', ...selected.map((s) => s.label)].join(' · ')}
           rows={shortcuts.map((s) => [s.route, s.label, s.icon])}
           multiple={selected.map((s) => s.route)}
@@ -178,18 +272,14 @@ export function DeviceSettings({
           hint="Uncheck to free a slot. Use ↑ to reorder."
           onSelect={(v) => void change('homeSection', v)}
         />
+        <SectionHeader title="Android home screen" />
+        <AndroidShortcuts />
         <ListRow
           card
           icon="bar-chart-outline"
           title="Add This week widget"
           subtitle="Show spending in your main currency on the Android home screen. App lock or Hide amounts hides the chart."
-          onPress={async () => {
-            if (await device?.pinWeek?.().catch(() => false)) return;
-            showDialog({
-              title: 'Add This week widget',
-              message: 'Long-press an empty space on your Android home screen. Select Widgets, then Walleaf, then This week.',
-            });
-          }}
+          onPress={addWeekWidget}
         />
       </>
     );

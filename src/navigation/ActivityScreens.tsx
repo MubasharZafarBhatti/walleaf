@@ -1,9 +1,11 @@
+import { SearchButton } from './WorkspaceScreens';
 import { RefundPanel } from '../features/RefundPanel';
 import { MotionView, Reveal, easeLayout } from "../components/Motion";
 import { AdaptiveText as Text } from '../components/AdaptiveText';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Modal, ScrollView, StyleSheet, FlatList, Pressable, View } from 'react-native';
+import { Popup, usePopup } from '../components/Popup';
+import { ScrollView, StyleSheet, FlatList, Pressable, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { AppHeader, Card, EmptyState, ListRow, MoneyText, PrimaryButton, Screen, SecondaryButton, TextField } from '../components/common';
 import { useAppDialog } from '../components/dialogs/AppDialogProvider';
@@ -25,7 +27,7 @@ import { personEntryDelta, settlementSummary } from '../services/people/PeopleBa
 import type { PersonEntry, Transaction } from '../types/models';
 import { quote } from '../features/statement';
 import { parseDateKey,addDays,todayLocal,dateKeyToInputDate, displayFullDate, inputDateToDateKey } from '../utils/date';
-import { colors, spacing } from '../theme';
+import { colors, spacing, tones } from '../theme';
 import { BackHeader, FormScreen, Picker } from '../components/forms';
 import { SharedBillDetail } from '../components/SharedBillDetail';
 import { activityIcon, categoryRows } from '../utils/icons';
@@ -62,7 +64,7 @@ export function ActivityListScreen({ navigation, route }: any) {
   const { db, transactions, entries, accounts, categories, people, groups, settings, setSetting, refresh,currentDateKey } = useAppData();
   const accountLabel = useAccountLabel();
   const { currencies, viewCurrency } = useCurrencyInfo();
-  const [query, setQuery] = useState<string>(initial.query??'');
+  const query = initial.query ?? '';
   // Saved choice: the list keeps the user's order across restarts until they tap again.
   const savedOrder = detail ? 'DATE' : activityOrderSetting(settings?.activity_sort_order);
   const [order, setOrder] = useState<ActivityOrder>(savedOrder);
@@ -106,17 +108,20 @@ export function ActivityListScreen({ navigation, route }: any) {
   const filterKey=JSON.stringify([selection,query,selectedIds,currency,currentDateKey]);
   const previous=useRef(selection);
   const [filterError,setFilterError]=useState('');
+  const { ref: popupRef, dismiss: dismissPopup } = usePopup();
   const closeFilters=(apply:boolean)=>{
     if(apply && range==='CUSTOM'){
       const start=inputDateToDateKey(from),end=inputDateToDateKey(to);
       if(!start||!end||start>end){setFilterError('Choose a valid start and end date.');return;}
     }
-    if(!apply){
-      const old=previous.current;
-      setType(old.type);setRange(old.range);setFrom(old.from);setTo(old.to);setAccount(old.account);
-      setCategory(old.category);setCurrencyChoice(old.currencyChoice);setPerson(old.person);setGroup(old.group);
-    }else{setPageLimit(ACTIVITY_PAGE);}
-    setAdvanced(false);setFilterError('');
+    dismissPopup(() => {
+      if(!apply){
+        const old=previous.current;
+        setType(old.type);setRange(old.range);setFrom(old.from);setTo(old.to);setAccount(old.account);
+        setCategory(old.category);setCurrencyChoice(old.currencyChoice);setPerson(old.person);setGroup(old.group);
+      }else{setPageLimit(ACTIVITY_PAGE);}
+      setAdvanced(false);setFilterError('');
+    });
   };
   const previousCount = useRef(0);
   const [rows, setRows] = useState<ActivityRow[]>([]);
@@ -215,8 +220,9 @@ export function ActivityListScreen({ navigation, route }: any) {
   const heading=bounds?.from && bounds?.to && bounds.from!==bounds.to && bounds.from.slice(0,7)===bounds.to.slice(0,7)
     ? Number(bounds.from.slice(-2))+'–'+Number(bounds.to.slice(-2))+' '+parseDateKey(bounds.from).toLocaleDateString(undefined,{month:'short'})+' '+bounds.from.slice(0,4)
     : bounds?.from && bounds?.to ? displayFullDate(bounds.from)+(bounds.from===bounds.to?'':' – '+displayFullDate(bounds.to)):'All dates';
+  const search = <SearchButton navigation={navigation} scope="activity" filters={{type, range, from:inputDateToDateKey(from)??'',to:inputDateToDateKey(to)??'',accountId:account==='@home'?'':account,accountIds:account==='@home'?selectedIds:undefined,currency,categoryId:category,personId:person,groupId:group,order}}/>;
   return <Screen>
-    {detail?<BackHeader title="Transactions" action={!!daily.length && !error && <Pressable accessibilityRole="button" accessibilityLabel="Export filtered CSV" disabled={exporting} onPress={exportRange} style={{padding:12}}><Ionicons name="download-outline" size={20} color={colors.primary}/></Pressable>}/>:<AppHeader title="Activity" action={<Pressable accessibilityLabel="Manage categories" accessibilityRole="button" style={{padding: 12}} onPress={() => navigation.navigate('Categories')}><Ionicons name="pricetags-outline" color={colors.primary} size={22} /></Pressable>} />}
+    {detail?<BackHeader title="Transactions" action={<View style={{flexDirection:'row'}}>{!!daily.length && !error && <Pressable accessibilityRole="button" accessibilityLabel="Export filtered CSV" disabled={exporting} onPress={exportRange} style={{padding:12}}><Ionicons name="download-outline" size={20} color={colors.primary}/></Pressable>}{search}</View>}/>:<AppHeader title="Activity" action={<View style={{flexDirection:'row'}}><Pressable accessibilityLabel="Manage categories" accessibilityRole="button" style={{padding: 12}} onPress={() => navigation.navigate('Categories')}><Ionicons name="pricetags-outline" color={colors.primary} size={22} /></Pressable>{search}</View>} />}
     <FlatList
       data={rows}
       showsVerticalScrollIndicator={false}
@@ -228,7 +234,6 @@ export function ActivityListScreen({ navigation, route }: any) {
       onEndReachedThreshold={0.5}
       onEndReached={() => { if (rows.length >= pageLimit) setPageLimit((value) => value + ACTIVITY_PAGE); }}
       ListHeaderComponent={<View>
-        <TextField placeholder="Search activity" value={query} onChangeText={setQuery} />
         {/* Type and date range live in the Filter panel so the list starts higher on small screens. */}
         {/* Two equal halves, so neither button changes size when its label changes. */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
@@ -243,8 +248,8 @@ export function ActivityListScreen({ navigation, route }: any) {
             />
           </View>
         </View>
-        {advanced ? <Modal transparent animationType="none" onRequestClose={()=>closeFilters(false)}>
-          <View style={{flex:1,backgroundColor:'#0006',justifyContent:'center',padding:18}}>
+        {advanced ? <Popup ref={popupRef} onRequestClose={()=>closeFilters(false)}>
+          <View style={{flex:1,backgroundColor:tones.scrim,justifyContent:'center',padding:18}}>
           <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Dismiss filters" onPress={()=>closeFilters(false)}/>
           <MotionView enter effect="pop" style={{backgroundColor:colors.background,padding:16,width:'100%',alignSelf:'center',maxWidth:520,maxHeight:'90%',borderRadius:20}}>
           <Text style={{color:colors.text,fontSize:20,fontWeight:'600',marginBottom:12}}>Filters</Text>
@@ -273,7 +278,7 @@ export function ActivityListScreen({ navigation, route }: any) {
           </ScrollView>
           {!!filterError&&<Text style={{color:colors.negative}}>{filterError}</Text>}
           <View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}><SecondaryButton title="Clear filters" onPress={() => { setAccount(''); setCurrencyChoice(''); setCategory(''); setPerson(''); setGroup(''); setType('ALL'); setRange('ALL'); }} /></View><View style={{flex:1}}><PrimaryButton title="Apply filters" onPress={()=>closeFilters(true)}/></View></View>
-          </MotionView></View></Modal> : null}
+          </MotionView></View></Popup> : null}
         {showRange && !error && !advanced && summaryKey===filterKey && <>
           <Pressable accessibilityRole="button" accessibilityState={{expanded:summaryOpen}}
             accessibilityHint="Show entry count, income and net" disabled={!daily.length && detail}
@@ -283,7 +288,7 @@ export function ActivityListScreen({ navigation, route }: any) {
             <View style={{marginLeft:'auto',maxWidth:'100%'}}>
               {[...byCurrency].map(([code,total])=><Text key={code} style={{textAlign:'right',fontWeight:'600',color:colors.text}}>{total.spent<0?'Net refunds':'Spent'} {formatMoney(Math.abs(total.spent),code)}</Text>)}
             </View>
-            {(!!daily.length || !detail) && <Ionicons name={summaryOpen?'chevron-up':'chevron-down'} size={16} color={colors.primary}/>}
+            {(!!daily.length || !detail) && <Ionicons name={summaryOpen?'chevron-up':'chevron-down'} size={14} color={colors.primary}/>}
           </Pressable>
           <Reveal open={summaryOpen && (!!daily.length || !detail)}>
             {[...byCurrency].map(([code,t])=><View key={code} style={{marginBottom:8}}>

@@ -477,7 +477,20 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready && !bootFailed && !restoreRefreshFailed) return;
     const hide = masked === 'yes' || lock === 'yes' || bootFailed || restoreRefreshFailed || resumeRefreshFailed;
-    void publishWeek(hide ? null : settings, transactions, accountCurrency, currentDateKey);
+    if (hide || !settings) {
+      void publishWeek(null, transactions, accountCurrency, currentDateKey);
+      return;
+    }
+    // Keep the 14-day widget snapshot off the initial Home render. Never
+    // delay privacy changes, and cancel stale work on a newer ledger.
+    if (typeof requestIdleCallback !== 'function') {
+      void publishWeek(settings, transactions, accountCurrency, currentDateKey);
+      return;
+    }
+    const job = requestIdleCallback(() => {
+      void publishWeek(settings, transactions, accountCurrency, currentDateKey);
+    }, { timeout: 750 });
+    return () => cancelIdleCallback(job);
   }, [ready, bootFailed, restoreRefreshFailed, resumeRefreshFailed, settings, transactions, accountCurrency, currentDateKey, masked, lock]);
   const value = useMemo(
     () => ({

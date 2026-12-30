@@ -235,6 +235,7 @@ export function ReportScreen({
             right={<MoneyText amount={income - spending} />}
           />
           <ListRow
+            expanded={showCash}
             title="Cash change"
             subtitle={
               showCash ? 'Hide breakdown' : 'View balances and cash movements'
