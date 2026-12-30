@@ -1,11 +1,11 @@
-import { easeLayout, MotionView } from "../components/Motion";
+import { Reveal, MotionView } from "../components/Motion";
 import { AdaptiveText as Text, useDisplayScale } from '../components/AdaptiveText';
 import { themedStyles, elevation, tones , colors, radius, spacing } from '../theme';
 import { useState } from 'react';
 import { PressableScale } from "../components/PressableScale";
 import { useWindowDimensions, StyleSheet, View } from 'react-native';
 import { Card, PrimaryButton, SecondaryButton, SectionHeader, TextField } from '../components/common';
-import { FormScreen, Picker } from '../components/forms';
+import { FormScreen, Picker, SaveIssues } from '../components/forms';
 import { PeopleMultiPicker } from '../components/PeopleMultiPicker';
 import { SharedBillSummary, type SharedBillResult } from '../components/SharedBillSummary';
 import { useAppDialog } from '../components/dialogs/AppDialogProvider';
@@ -93,7 +93,18 @@ export function SplitScreen({ navigation, route }: any) {
   const dirty = useDirtyForm(snapshot !== baseline || !!newPersonName.trim(), form.isSaving);
   const totalMinor = moneyToMinorUnits(amount);
   const commonMinor = method === 'Exact' && common.trim() ? moneyToMinorUnits(common) : 0;
+  const displayedCommon = Number.isSafeInteger(commonMinor) && commonMinor >= 0 ? commonMinor : 0;
   const result = calculateSplit({ totalMinor, method, participants, values, commonCostMinor: commonMinor, minimumParticipants: 1 });
+  const unfinished = participants.filter(p=>!(values[p.key]??'').trim());
+  const canAssign = method==='Exact' && unfinished.length>0 && Number.isSafeInteger(totalMinor) && totalMinor>0 &&
+    Number.isSafeInteger(commonMinor) && commonMinor>=0 && Number.isSafeInteger(result.remainingMinor) && result.remainingMinor>=0 &&
+    participants.every(p=>!(values[p.key]??'').trim() || Number.isSafeInteger(moneyToMinorUnits(values[p.key])));
+  function assignRemaining(){
+    if(!canAssign)return;
+    const amounts=distributeRemainder(result.remainingMinor,unfinished.length);
+    setValues(old=>({...old,...Object.fromEntries(unfinished.map((p,i)=>[p.key,minorUnitsToMoney(amounts[i])]))}));
+    resetCustom();
+  }
   const payerChoices = [{ id: 'SELF', name: 'You (me)' }, ...availablePeople.map(person => ({ id: personIdentity(person.id), name: person.name }))];
   for (const p of participants) if(p.personId && stagedIds.has(p.personId)) payerChoices.push({id:p.key,name:p.name});
   for (const id of source?.payers?.map(row => row.identity) ?? (original?.split.payer_person_id ? [personIdentity(original.split.payer_person_id)] : [])) {
@@ -108,11 +119,6 @@ export function SplitScreen({ navigation, route }: any) {
   let calculationError = '';
   try { suggested = calculateSharedBill({ totalMinor, method, participants, values, commonCostMinor: commonMinor, payers, ...(collector ? { collector } : {}) }); }
   catch (error) { calculationError = error instanceof Error ? error.message : 'Check the bill amounts.'; }
-  if (Number.isSafeInteger(totalMinor) && totalMinor > 0) {
-    if (!Number.isSafeInteger(commonMinor) || commonMinor < 0) calculationError = 'Enter a valid combined cost of zero or more.';
-    else if (payers.some(payer => !Number.isSafeInteger(payer.paidMinor) || payer.paidMinor < 0)) calculationError = 'Enter a valid payment of zero or more for each selected payer.';
-    else if (!payers.length) calculationError = 'Choose who paid this bill.';
-  }
   // Opposite canonical positions expose the service's valid counterpart amounts.
   const counterparties = suggested?.positions.filter(row => row.identity !== 'SELF' && row.netMinor && suggested!.userNetMinor && Math.sign(row.netMinor) !== Math.sign(suggested!.userNetMinor)) ?? [];
   const customRows = Object.entries(customValues).map(([identity, value]) => ({ identity, amountMinor: moneyToMinorUnits(value) }));
@@ -124,7 +130,25 @@ export function SplitScreen({ navigation, route }: any) {
   let assigned = 0;
   try { assigned = exactSum(customRows.map(row => row.amountMinor)); } catch { assigned = NaN; }
   const activeAccount = accounts.some(account => account.id === accountId && !account.is_archived);
-  const canSave = !!db && !!preview && !!categoryId && !!inputDateToDateKey(date) && (userPaid === 0 || activeAccount) && (payerMode === 'one' ? payerChoices.some(row => row.id === payerId) : payerIds.length > 1 && payerIds.every(id => payerChoices.some(row => row.id === id)));
+  const saveIssues: string[] = [];
+  if (!result.ok && result.error) saveIssues.push(result.error);
+  if (payerMode === 'multiple' && Number.isSafeInteger(totalMinor) && totalMinor > 0) {
+    if (payers.some(payer => !Number.isSafeInteger(payer.paidMinor) || payer.paidMinor < 0))
+      saveIssues.push('Enter a valid payment of zero or more for each selected payer.');
+    else if (Number.isSafeInteger(paidTotal) && paidTotal !== totalMinor)
+      saveIssues.push(paidTotal < totalMinor
+        ? `Assign another ${fmt(totalMinor - paidTotal)} to the payers.`
+        : `Reduce payer amounts by ${fmt(paidTotal - totalMinor)}.`);
+  }
+  if (!preview && !saveIssues.length) saveIssues.push(calculationError || 'Check the bill amounts.');
+  if (!expenseCategories.some(category => category.id === categoryId)) saveIssues.push('Choose an expense category.');
+  if (!inputDateToDateKey(date)) saveIssues.push('Choose a valid bill date.');
+  if (userPaid > 0 && !activeAccount) saveIssues.push('Choose an active account to pay from.');
+  if (payers.length < (payerMode === 'one' ? 1 : 2) || payers.some(payer => !payerChoices.some(row => row.id === payer.identity)))
+    saveIssues.push('Choose who paid this bill.');
+  if (!db) saveIssues.push('Wait for your accounts to finish loading.');
+  if (original && snapshot === baseline && !saveIssues.length) saveIssues.push('Make a change before saving.');
+  const canSave = saveIssues.length === 0;
   const warn = (titleText: string, message: string) => showDialog({ title: titleText, message });
   const resetCustom = () => { setCustomizing(false); setCustomValues({}); };
   const collectorChoices: string[][] = [['', 'No collector']];
@@ -143,7 +167,6 @@ export function SplitScreen({ navigation, route }: any) {
   }
   function chooseMethod(next: SplitMethod) {
     if (form.isSaving() || next === method) return;
-    easeLayout();
     setMethod(next); setCommon(''); resetCustom();
     const amounts = distributeRemainder(Number.isSafeInteger(totalMinor) && totalMinor > 0 ? totalMinor : 0, participants.length);
     const percentages = distributeRemainder(10000, participants.length);
@@ -151,7 +174,6 @@ export function SplitScreen({ navigation, route }: any) {
   }
   function choosePayers(ids:string[]) {
     if(!ids.length || form.isSaving() || (ids.length===payerIds.length && ids.every(id=>payerIds.includes(id))))return;
-    easeLayout();
     setPayerMode(ids.length===1?'one':'multiple');
     setPayerId(ids[0]);setPayerIds(ids);
     setPaidValues(current=>Object.fromEntries(ids.map(id=>[id,current[id]??''])));
@@ -214,24 +236,23 @@ export function SplitScreen({ navigation, route }: any) {
     <TextField label={moneyLabel('Total Amount', currency)} placeholder="10000" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
     <TextField label="Description" placeholder="Dinner" value={title} onChangeText={setTitle} />
     <Picker label="Category" value={categoryId} setValue={setCategoryId} rows={categoryChoices.map(category => [category.id, category.is_archived ? `${category.name} (archived)` : category.name, categoryIcon(category)])} />
-    <SectionHeader title="Paid by" />
-    {!group && !original && payerChoices.length===1 && <><TextField label="New person name" placeholder="Add a person to split with" value={newPersonName} onChangeText={setNewPersonName}/><SecondaryButton title="Add new person" disabled={form.saving} onPress={addPerson}/></>}
+    <SectionHeader title="Who is included?" />
+    <View style={styles.chips}>{participants.map(participant => <View key={participant.key} accessibilityLabel={`Selected participant ${participantLabel(participant)}`} style={styles.chip}><Text style={styles.participantText}>{participantLabel(participant)}{participant.personId && stagedIds.has(participant.personId) ? ' (new)' : ''}</Text></View>)}</View>
+    <PeopleMultiPicker kind="participants" rows={participantChoices} selected={participants.map(row => row.key)} disabled={form.saving} onChange={ids => { if(ids.length===participants.length && participants.every(p=>ids.includes(p.key)))return; setParticipants(ids.map(id => participants.find(row => row.key === id) ?? { key: id, name: id === 'SELF' ? 'You' : label(id), isSelf: id === 'SELF', personId: id === 'SELF' ? undefined : id.slice(7) })); resetCustom(); }} />
+    {!group && !original ? <><TextField label="New person name" placeholder="Add someone without leaving" value={newPersonName} onChangeText={setNewPersonName} /><SecondaryButton title="Add new person" disabled={form.saving} onPress={addPerson} /></> : null}
+    <SectionHeader title={'Paid by · '+payerIds.map(label).join(', ')} />
     <PeopleMultiPicker kind="payers" rows={payerChoices} selected={payerIds} disabled={form.saving} onChange={choosePayers} />
-    <Text style={styles.muted}>{payerIds.map(label).join(' · ')}</Text>
-    {payerMode === 'multiple' && <>
+
+    <Reveal open={payerMode==='multiple'}>
       {payerIds.map(id => <TextField key={id} money label={`${label(id)} paid`} value={paidValues[id] ?? ''} placeholder="0.00" keyboardType="decimal-pad" onChangeText={value => setPaidValues(current => ({ ...current, [id]: value }))} />)}
       {Number.isSafeInteger(paidTotal) && Number.isSafeInteger(totalMinor) && totalMinor>0 && <View style={{marginBottom:12}}>
         <Text style={{color:colors.text}}>Total paid: {fmt(paidTotal)}</Text>
         <Text style={{color:paidTotal>totalMinor?colors.negative:colors.text}}>{paidTotal>totalMinor?'Overpaid':'Remaining to assign'}: {fmt(Math.abs(totalMinor-paidTotal))}</Text>
       </View>}
-    </>}
+    </Reveal>
     {userPaid > 0 ? <Picker label="Paid from account" value={accountId} setValue={setAccountId} rows={accounts.filter(account => !account.is_archived && (!lockedCurrency || account.currency === lockedCurrency)).map(account => [account.id, accountLabel(account)])} />
       : !original && currencies.length > 1 && !payerUsesAccount() ? <Picker label="Bill currency" info="Someone else paid, so choose the currency of the bill. Shares and balances use it; nothing is converted." value={billCurrency} setValue={setBillCurrency} rows={currencyRows.filter(([code]) => currencies.includes(code))} /> : null}
     <TextField label="Date" placeholder="DD-MM-YYYY" value={date} onChangeText={setDate} />
-    <SectionHeader title="Who is included?" />
-    <View style={styles.chips}>{participants.map(participant => <View key={participant.key} accessibilityLabel={`Selected participant ${participantLabel(participant)}`} style={styles.chip}><Text style={styles.participantText}>{participantLabel(participant)}{participant.personId && stagedIds.has(participant.personId) ? ' (new)' : ''}</Text></View>)}</View>
-    <PeopleMultiPicker kind="participants" rows={participantChoices} selected={participants.map(row => row.key)} disabled={form.saving} onChange={ids => { if(ids.length===participants.length && participants.every(p=>ids.includes(p.key)))return; setParticipants(ids.map(id => participants.find(row => row.key === id) ?? { key: id, name: id === 'SELF' ? 'You' : label(id), isSelf: id === 'SELF', personId: id === 'SELF' ? undefined : id.slice(7) })); resetCustom(); }} />
-    {!group && !original && payerChoices.length>1 ? <><TextField label="New person name" placeholder="Add someone without leaving" value={newPersonName} onChangeText={setNewPersonName} /><SecondaryButton title="Add new person" disabled={form.saving} onPress={addPerson} /></> : null}
     {(payerMode==='multiple'||!!collector||!!group) && <Picker label="Collector" value={collector} setValue={chooseCollector} rows={collectorChoices}/>}
     {outside && <Picker autoOpen onClose={()=>setOutside(false)} label="Choose collector" value={undefined} setValue={chooseCollector} rows={remainingCollectors.map(p=>[p.id,p.name])}/>}
     <View key={twoColumns ? "grid" : "row"} style={[styles.methods, {flexWrap: twoColumns ? "wrap" : "nowrap"}]}>
@@ -245,20 +266,31 @@ export function SplitScreen({ navigation, route }: any) {
         </PressableScale>;
       })}
     </View>
+    <Reveal open={method!=='Equal'}>
+    <MotionView trigger={method} effect="rise">
     {method === 'Exact' ? <SectionHeader title="Individual amounts" /> : null}
     {method !== 'Equal' ? participants.map(participant => <TextField key={`${method}:${participant.key}`} money={method === 'Exact'} label={`${participantLabel(participant)} ${method === 'Exact' ? 'amount' : method === 'Percentage' ? 'percentage' : 'shares'}`} placeholder={method === 'Exact' ? '0.00' : method === 'Percentage' ? '0%' : '1'} keyboardType="decimal-pad" value={values[participant.key] ?? ''} onChangeText={value => setValues(current => ({ ...current, [participant.key]: value }))} />) : null}
-    {method === 'Exact' ? <><TextField money label="Combined / common cost" info="Use this for shared delivery, tip, drinks, or another cost everyone shares." value={common} onChangeText={setCommon} placeholder="0.00" keyboardType="decimal-pad" /><Text style={{ color: colors.text }}>Individual subtotal: {fmt(Number.isSafeInteger(result.allocatedMinor) && Number.isSafeInteger(commonMinor) ? result.allocatedMinor - commonMinor : 0)}</Text><Text style={{ color: colors.text }}>Combined cost: {fmt(Number.isSafeInteger(commonMinor) ? commonMinor : 0)}</Text><Text style={{ color: colors.text }}>Total allocated: {fmt(result.allocatedMinor)} / {fmt(Number.isSafeInteger(totalMinor) ? totalMinor : 0)}</Text><Text style={{ color: colors.text }}>Remaining: {fmt(Number.isSafeInteger(result.remainingMinor) ? result.remainingMinor : 0)}</Text></> : <Text style={styles.muted}>{method === 'Percentage' ? `Total: ${Math.round(Number(result.enteredTotal) * 100) / 100}% | Remaining: ${Math.round((100 - Number(result.enteredTotal)) * 100) / 100}%` : method === 'Shares' ? `Total shares: ${result.enteredTotal}` : ''}</Text>}
-    {calculationError && !(payerMode==="multiple" && /contributions are (below|above)|contributions exceed/i.test(calculationError)) ? <Text style={styles.error}>{calculationError}</Text> : null}
+    {method === 'Exact' ? <>
+      <TextField money label="Combined / common cost" info="Use this for shared delivery, tip, drinks, or another cost everyone shares." value={common} onChangeText={setCommon} placeholder="0.00" keyboardType="decimal-pad" />
+      <Text style={{ color: colors.text }}>Individual subtotal: {fmt(Math.max(0, result.allocatedMinor - displayedCommon))}</Text>
+      <Text style={{ color: colors.text }}>Combined cost: {fmt(displayedCommon)}</Text>
+      <Text style={{ color: colors.text }}>Total allocated: {fmt(result.allocatedMinor)} / {fmt(Number.isSafeInteger(totalMinor) ? totalMinor : 0)}</Text>
+      <Text style={{ color: result.remainingMinor<0?colors.negative:colors.text }}>Remaining: {fmt(Number.isSafeInteger(result.remainingMinor) ? result.remainingMinor : 0)}</Text>
+      {canAssign&&<SecondaryButton disabled={form.saving} title={unfinished.length===1?'Assign '+fmt(result.remainingMinor)+' to '+participantLabel(unfinished[0]):'Divide '+fmt(result.remainingMinor)+' among '+unfinished.length+' empty amounts'} onPress={assignRemaining}/>}
+    </> : <Text style={styles.muted}>{method === 'Percentage' ? `Total: ${Math.round(Number(result.enteredTotal) * 100) / 100}% | Remaining: ${Math.round((100 - Number(result.enteredTotal)) * 100) / 100}%` : method === 'Shares' ? `Total shares: ${result.enteredTotal}` : ''}</Text>}
+    </MotionView></Reveal>
     {suggested && !collector && (counterparties.length > 1 || customizing) ? <>
-      <SecondaryButton title="Use suggested settlement" disabled={form.saving || !customizing} onPress={resetCustom} />
-      {!customizing ? <SecondaryButton title="Customize my settlement" disabled={form.saving} onPress={() => { setCustomizing(true); setCustomValues(Object.fromEntries(counterparties.map(row => [row.identity, minorUnitsToMoney(suggested!.routes.filter(route => suggested!.userNetMinor < 0 ? route.from === 'SELF' && route.to === row.identity : route.to === 'SELF' && route.from === row.identity).reduce((sum, route) => sum + route.amountMinor, 0))]))); }} /> : <>
+      {customizing && <SecondaryButton title="Use suggested settlement" disabled={form.saving} onPress={resetCustom} />}
+      {!customizing ? <SecondaryButton title="Customize my settlement" disabled={form.saving} onPress={() => { setCustomizing(true); setCustomValues(Object.fromEntries(counterparties.map(row => [row.identity, minorUnitsToMoney(suggested!.routes.filter(route => suggested!.userNetMinor < 0 ? route.from === 'SELF' && route.to === row.identity : route.to === 'SELF' && route.from === row.identity).reduce((sum, route) => sum + route.amountMinor, 0))]))); }} /> : null}
+      <Reveal open={customizing}>
         <SectionHeader title="Customize my settlement" /><Text style={{ color: colors.text }}>{suggested.userNetMinor < 0 ? 'You still need to pay' : 'You should receive'} {fmt(Math.abs(suggested.userNetMinor))}.</Text>
         {counterparties.map(row => <View key={row.identity}><TextField money label={suggested!.userNetMinor < 0 ? `Pay ${label(row.identity)}` : `${label(row.identity)} owes you`} value={customValues[row.identity] ?? ''} placeholder="0.00" keyboardType="decimal-pad" onChangeText={value => setCustomValues(current => ({ ...current, [row.identity]: value }))} /><Text style={styles.muted}>Up to {fmt(Math.abs(row.netMinor))}</Text></View>)}
         <Text style={{ color: colors.text }}>Assigned: {fmt(Number.isSafeInteger(assigned) ? assigned : 0)} / {fmt(Math.abs(suggested.userNetMinor))}</Text><Text style={{ color: colors.text }}>Remaining: {fmt(Number.isSafeInteger(assigned) ? Math.abs(suggested.userNetMinor) - assigned : Math.abs(suggested.userNetMinor))}</Text>
-      </>}
+      </Reveal>
     </> : null}
     {preview ? <MotionView trigger={JSON.stringify([totalMinor, method, values, paidValues, common, collector])}><Card><SharedBillSummary result={preview} totalMinor={totalMinor} payers={payers} participants={participants} method={method} values={values} label={label} fmt={fmt} collector={collector || undefined} accountName={(() => { const paidFrom = accounts.find(account => account.id === accountId); return paidFrom ? accountLabel(paidFrom) : undefined; })()} /></Card></MotionView> : null}
-    <PrimaryButton title="Confirm & Save" onPress={save} disabled={!canSave || (!!original && snapshot === baseline)} saving={form.saving} />
+    <SaveIssues issues={saveIssues} />
+    <PrimaryButton title="Confirm & Save" onPress={save} disabled={!canSave} saving={form.saving} />
   </FormScreen>;
 }
 
@@ -273,5 +305,4 @@ const styles = themedStyles(() => StyleSheet.create({
   participantText: { color: colors.text, fontWeight: "700" },
   methodText: { color: tones.onPrimaryContainer, fontWeight: '700' },
   selectedText: { color: colors.surface },
-  error: { color: colors.negative, marginBottom: spacing.md, fontWeight: '600' },
 }));

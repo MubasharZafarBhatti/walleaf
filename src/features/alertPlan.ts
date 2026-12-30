@@ -176,7 +176,7 @@ export function planAlerts(data: Snapshot, cfg: AlertOptions, now: Date, previou
         once(
           prefix + 'pace',
           'Spending ahead of plan',
-          Math.round(used) + '% used with ' + Math.round((now.getDate() * 100) / days) + '% of the month gone.',
+          Math.floor(used) + '% used with ' + Math.round((now.getDate() * 100) / days) + '% of the month gone.',
           'budget',
         );
     }

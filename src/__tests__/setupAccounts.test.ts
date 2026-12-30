@@ -150,9 +150,8 @@ test.each([
 });
 
 describe('source UI assertions (not rendered interaction tests)', () => {
-  const source = readFileSync(join(__dirname, '../navigation/AppNavigator.tsx'), 'utf8');
-  const setup = source.split('function OnboardingScreen()')[1].split('function HomeScreen')[0];
-  const accounts = source.split('function AccountsScreen')[1].split('function CategoriesScreen')[0];
+  const setup = readFileSync(join(__dirname, '../navigation/OnboardingScreen.tsx'), 'utf8');
+  const accounts = readFileSync(join(__dirname, '../navigation/AccountListScreen.tsx'), 'utf8');
   test('setup retains blank inputs/shared currency selector and awaits completion before refresh', () => {
     expect(setup).toContain("const [name, setName] = useState('')");
     expect(setup).toContain('rows={currencyRows}');

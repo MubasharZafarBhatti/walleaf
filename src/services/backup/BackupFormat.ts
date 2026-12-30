@@ -1,9 +1,8 @@
 import { isActivityDate } from '../activity/ActivityService';
 
 /** Format versions describe JSON contracts, independently of SQLite migrations. */
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 export const BACKUP_SCHEMA_VERSION = 15;
-export const BACKUP_COMPATIBLE_SCHEMA_VERSIONS = [8, 9, 10, 11, 12, 13, 14, 15] as const;
 export const BACKUP_APP = 'expense-tracker-expo';
 export const MAX_BACKUP_BYTES = 25 * 1024 * 1024;
 // Parent-first; deletion reverses this order. Includes tombstones and archives.
@@ -19,7 +18,7 @@ export type BackupRow = Record<string, string | number | null>;
 export type Backup = {
   app: typeof BACKUP_APP;
   backupVersion: typeof BACKUP_VERSION;
-  schemaVersion: typeof BACKUP_COMPATIBLE_SCHEMA_VERSIONS[number];
+  schemaVersion: number;
   appVersion: string;
   createdAt: string;
   data: Record<BackupTable, BackupRow[]>;
@@ -53,7 +52,7 @@ function timestamp(value: unknown) {
 const enumFields: Partial<Record<BackupTable, Record<string, string[]>>> = {
   accounts: { type: ['CASH', 'BANK', 'EWALLET', 'OTHER'] },
   categories: { type: ['EXPENSE', 'INCOME'] },
-  transactions: { type: ['EXPENSE', 'INCOME', 'TRANSFER', 'ADJUSTMENT'], source: ['MANUAL', 'AI', 'SPLIT', 'PLANNED', 'SUBSCRIPTION', 'IMPORT'] },
+  transactions: { type: ['EXPENSE', 'INCOME', 'TRANSFER', 'ADJUSTMENT'], source: ['MANUAL', 'REFUND', 'AI', 'SPLIT', 'PLANNED', 'SUBSCRIPTION', 'IMPORT'] },
   person_entries: { type: ['GIVEN', 'RECEIVED_BACK', 'BORROWED_FROM', 'PAID_BACK', 'ADJUSTMENT'] },
   budgets: { ownership: ['USER', 'DEMO'] },
   goal_entries: { type: ['ADD', 'WITHDRAW', 'ADJUSTMENT'] },
@@ -65,7 +64,7 @@ const dateFields = new Set(['occurred_on', 'scheduled_date', 'target_date', 'nex
 const booleans = new Set(['is_archived', 'is_default', 'is_self', 'payer_is_self', 'user_managed', 'reminder_enabled', 'cancellation_reminder_enabled']);
 
 /** Required fields include nullable columns: absence is not silently defaulted.
- * v1 rejects unknown fields; future versions require explicit tested migration.
+ * Format 2 rejects unknown fields; future versions require explicit tested migration.
  * Column names/types come only from the trusted CURRENT schema, never the file.
  */
 export function parseBackup(text: string, columns: BackupColumns): Backup {
@@ -74,14 +73,11 @@ export function parseBackup(text: string, columns: BackupColumns): Backup {
   try { decoded = JSON.parse(text); } catch { invalid('the file is not valid JSON.'); }
   const root = object(decoded);
   if (root.backupVersion !== BACKUP_VERSION) invalid('unsupported backup format version.');
-   if (root.app !== BACKUP_APP || !BACKUP_COMPATIBLE_SCHEMA_VERSIONS.includes(root.schemaVersion as Backup['schemaVersion'])) invalid('incompatible app or database version.');
+  if (root.app !== BACKUP_APP || root.schemaVersion !== BACKUP_SCHEMA_VERSION) invalid('incompatible app or database version.');
   if (typeof root.appVersion !== 'string' || !root.appVersion || !timestamp(root.createdAt)) invalid('missing or invalid version/date metadata.');
   if (Object.keys(root).sort().join() !== ['app', 'appVersion', 'backupVersion', 'createdAt', 'data', 'schemaVersion'].sort().join()) invalid('unexpected top-level fields.');
   const data = object(root.data);
   if (Object.keys(data).sort().join() !== [...BACKUP_TABLES].sort().join()) invalid('required data tables are missing or unsupported.');
-  // Files from before multiple currencies showed every amount in the saved
-  // currency, whatever an account had stored: everything is in that currency.
-  const legacyCurrency = Number(root.schemaVersion) < 14 ? savedCurrencyOf(data) : null;
   let count = 0;
   for (const table of BACKUP_TABLES) {
     const rows = data[table];
@@ -93,32 +89,6 @@ export function parseBackup(text: string, columns: BackupColumns): Backup {
     const identities = new Set<string>();
     for (const raw of rows) {
       const row = object(raw);
-      if (table === 'person_entries' && Number(root.schemaVersion) < 15) {
-        if ('settlement_cash_minor' in row) invalid('legacy record has unsupported settlement metadata.');
-        row.settlement_cash_minor = null;
-      }
-      if (legacyCurrency) {
-        if ((table === 'budgets' || table === 'goals') && 'currency' in row) invalid('legacy record has unsupported currency metadata.');
-        if (table === 'transactions' && 'destination_amount_minor' in row) invalid('legacy move has unsupported amount metadata.');
-        if (table === 'accounts' && typeof row.currency === 'string') row.currency = legacyCurrency;
-        if (table === 'budgets' || table === 'goals') row.currency = legacyCurrency;
-        if (table === 'transactions') row.destination_amount_minor = null;
-      }
-      if (Number(root.schemaVersion) < 13 && ['planned_payments', 'subscriptions', 'planned_payment_occurrences', 'subscription_payments'].includes(table)) {
-        if ('schedule_provenance' in row) invalid('legacy schedule has unsupported provenance metadata.');
-        if (['DAILY', 'EVERY_N_DAYS'].includes(String(row.recurrence_type ?? row.frequency_type))) invalid('legacy schedule has unsupported recurrence.');
-        row.schedule_provenance = null;
-      }
-      if (Number(root.schemaVersion) < 12 && (table === 'transactions' || table === 'person_entries')) {
-        if ('cash_effect_minor' in row) invalid('legacy financial row has unsupported cash-effect metadata.');
-        row.cash_effect_minor = null;
-      }
-      // Older contracts did not store intent. Only the documented absent column
-      // is upgraded; a legacy-labelled file cannot smuggle prospective intent.
-      if (table === 'split_groups' && Number(root.schemaVersion) < 10) {
-        if ('split_definition' in row) invalid('legacy shared expense has unsupported method metadata.');
-        row.split_definition = null;
-      }
       if (Object.keys(row).sort().join() !== keys) invalid(`${table} has missing or unknown fields.`);
       for (const column of expected) {
         const value = row[column.name];
@@ -127,7 +97,7 @@ export function parseBackup(text: string, columns: BackupColumns): Backup {
           if (typeof value !== 'number' || !Number.isSafeInteger(value)) invalid(`${table}.${column.name} must be a safe integer.`);
           if (booleans.has(column.name) && value !== 0 && value !== 1) invalid(`${table}.${column.name} must be 0 or 1.`);
           if (column.name.endsWith('_minor')) {
-            const signed = column.name === 'opening_balance_minor' || column.name === 'cash_effect_minor' || (row.type === 'ADJUSTMENT' && column.name === 'amount_minor');
+            const signed = (table === 'transactions' && row.source === 'REFUND' && column.name === 'amount_minor') || column.name === 'opening_balance_minor' || column.name === 'cash_effect_minor' || (row.type === 'ADJUSTMENT' && column.name === 'amount_minor');
             if (column.name === 'cash_effect_minor' && value > 0) invalid('shared funding cannot have a positive cash effect.');
             const zeroAllowed = signed || ['initial_saved_minor', 'share_minor'].includes(column.name);
             if ((!signed && value < 0) || (!zeroAllowed && value === 0)) invalid(`${table}.${column.name} has an invalid amount.`);
@@ -153,12 +123,6 @@ export function parseBackup(text: string, columns: BackupColumns): Backup {
     }
   }
   return root as unknown as Backup;
-}
-
-function savedCurrencyOf(data: Record<string, unknown>): string {
-  const settings = (Array.isArray(data.app_settings) ? data.app_settings : []) as Record<string, unknown>[];
-  const saved = settings.find((row) => row && row.key === 'currency')?.value;
-  return typeof saved === 'string' ? saved : 'PKR';
 }
 
 export function backupPreview(backup: Backup) {

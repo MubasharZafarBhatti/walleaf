@@ -70,6 +70,19 @@ class WalleafDevice(private val ctx: ReactApplicationContext) : ReactContextBase
         p.resolve(info.totalPss.toDouble())
     }
     @ReactMethod fun powerState(p: Promise) = p.resolve(ctx.saver())
+    @ReactMethod fun updateWeek(snapshot: String, p: Promise) {
+        runCatching { WeekWidget.update(ctx, snapshot) }
+            .onSuccess { p.resolve(null) }
+            .onFailure { p.reject("WIDGET", "Could not refresh weekly spending.") }
+    }
+    @ReactMethod fun pinWeek(p: Promise) {
+        val requested = runCatching {
+            val manager = AppWidgetManager.getInstance(ctx)
+            Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported &&
+                manager.requestPinAppWidget(ComponentName(ctx, WeekWidget::class.java), null, null)
+        }.getOrDefault(false)
+        p.resolve(requested)
+    }
     @ReactMethod fun save(key: String, value: String, p: Promise) {
         if (key == "lock" && value == "yes" && !ctx.getSystemService(KeyguardManager::class.java).isDeviceSecure) {
             p.reject("LOCK", "First set a screen lock in Android Settings.")
@@ -78,6 +91,9 @@ class WalleafDevice(private val ctx: ReactApplicationContext) : ReactContextBase
         if (!ctx.options().edit().putString(key, value).commit()) {
             p.reject("SAVE", "Could not save preference.")
             return
+        }
+        if ((key == "lock" || key == "masked") && value == "yes") {
+            runCatching { WeekWidget.update(ctx, "") }
         }
         if (key == "lock") ctx.currentActivity?.runOnUiThread {
             val window = ctx.currentActivity?.window

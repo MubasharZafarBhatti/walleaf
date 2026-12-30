@@ -76,19 +76,21 @@ export function calculateTotalAccountCashChange(
   const transactionTotal = transactions
     .filter((tx) => !tx.deleted_at && tx.occurred_on >= from && tx.occurred_on <= to)
     .reduce((sum, tx) => {
+      // Use the same postings as the account ledger. A transfer with no
+      // currency scope is an internal movement, even for exchanged amounts.
       let effect = 0;
-      if (tx.type === 'TRANSFER' && accountIds)
-        effect = (tx.destination_account_id && accountIds.has(tx.destination_account_id) ? tx.destination_amount_minor ?? tx.amount_minor : 0) - (accountIds.has(tx.account_id) ? tx.amount_minor : 0);
-      else if (tx.source === 'SPLIT' && tx.cash_effect_minor != null) effect = tx.cash_effect_minor;
-      else if (tx.type === 'INCOME') effect = tx.amount_minor;
-      else if (tx.type === 'EXPENSE') effect = isOtherPersonPaidSharedExpense(tx, peopleEntries) ? 0 : -tx.amount_minor;
-      else if (tx.type === 'ADJUSTMENT') effect = tx.amount_minor;
+      if (tx.type !== 'TRANSFER' || accountIds) {
+        if (!accountIds || accountIds.has(tx.account_id)) effect += transactionAccountEffect(tx,tx.account_id,peopleEntries);
+        const destination=tx.destination_account_id;
+        if (tx.type==='TRANSFER' && destination && destination!==tx.account_id && accountIds?.has(destination))
+          effect+=transactionAccountEffect(tx,destination,peopleEntries);
+      }
       const next = sum + effect;
       if (!Number.isSafeInteger(next)) throw new Error('Account cash change is outside the supported range.');
       return next;
     }, 0);
   return peopleEntries
-    .filter((entry) => !entry.deleted_at && entry.occurred_on >= from && entry.occurred_on <= to)
+    .filter((entry) => !entry.deleted_at && (!accountIds||accountIds.has(entry.account_id)) && entry.occurred_on >= from && entry.occurred_on <= to)
     .reduce((sum, entry) => {
       const effect = personEntryAccountEffect(entry, entry.account_id);
       const next = sum + effect;

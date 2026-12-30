@@ -1,0 +1,25 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/week_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/week_background"
+    android:paddingLeft="12dp" android:paddingRight="12dp" android:paddingTop="10dp" android:paddingBottom="8dp"
+    android:gravity="center_vertical" android:layoutDirection="ltr">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginLeft="4dp" android:text="@string/week_title" android:includeFontPadding="false"
+        android:textStyle="bold" android:textColor="#26332D" android:textSize="16dp" />
+    <TextView android:id="@+id/week_total" android:layout_width="match_parent" android:layout_height="31dp"
+        android:layout_marginLeft="4dp" android:maxLines="1" android:textStyle="bold" android:textSize="24dp"
+        android:includeFontPadding="false" android:gravity="center_vertical"
+        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10dp" android:autoSizeMaxTextSize="25dp"
+        android:textColor="#1E2821" android:text="Walleaf" />
+    <TextView android:id="@+id/week_change" android:layout_width="match_parent" android:layout_height="18dp"
+        android:layout_marginLeft="4dp" android:maxLines="1" android:textSize="13dp"
+        android:includeFontPadding="false" android:autoSizeTextType="uniform"
+        android:autoSizeMinTextSize="9dp" android:autoSizeMaxTextSize="14dp"
+        android:textColor="#396C3B" android:text="Weekly spending" />
+    <LinearLayout android:id="@+id/week_chart" android:orientation="horizontal"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:layout_marginTop="8dp">
+        <ImageView android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="fitXY" android:src="@drawable/week_preview" android:importantForAccessibility="no" />
+    </LinearLayout>
+</LinearLayout>

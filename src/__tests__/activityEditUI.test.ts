@@ -6,7 +6,8 @@ import { create, type ReactTestRenderer } from 'react-test-renderer';
 import { Text } from 'react-native';
 import { openAppDatabase, type AppDb } from '../database/database';
 import * as repo from '../database/repositories/repositories';
-import { TransactionFormScreen } from '../navigation/AppNavigator';
+import { PersonEntryFormScreen, TransactionFormScreen } from '../navigation/AppNavigator';
+import { dateKeyToInputDate } from '../utils/date';
 import { SplitScreen } from '../navigation/SplitScreen';
 import { PeopleMultiPicker } from '../components/PeopleMultiPicker';
 import { PrimaryButton, TextField } from '../components/common';
@@ -182,6 +183,23 @@ test('stale ordinary record reports real service error and preserves correction'
   expect(field('Description').props.value).toBe('Unsaved correction');
   expect(mockDialog.showDialog).toHaveBeenCalledWith(expect.objectContaining({ message: 'Activity changed. Reopen it before editing.' }));
   expect(mockNavigation.popTo).not.toHaveBeenCalled();
+});
+
+test.each(['EXPENSE', 'INCOME', 'TRANSFER', 'GIVE', 'BORROW', 'SPLIT'])('new %s treats defaults and reverted edits as unchanged', async type => {
+  const screen = type === 'SPLIT' ? SplitScreen : ['GIVE', 'BORROW'].includes(type) ? PersonEntryFormScreen : TransactionFormScreen;
+  const route = { params: { type, action: type, personId: person } };
+  await act(async () => { renderer = create(createElement(screen, { navigation: mockNavigation, route })); });
+  expect(field('Date').props.value).toBe(dateKeyToInputDate());
+  const event = { preventDefault: jest.fn(), data: { action: { type: 'GO_BACK' } } };
+  await act(async () => beforeRemove(event));
+  await enter('Description', 'Dinner');
+  await enter('Description', '');
+  await act(async () => beforeRemove(event));
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(mockDialog.confirm).not.toHaveBeenCalled();
+  await enter('Description', 'Edited');
+  await act(async () => beforeRemove(event));
+  expect(mockDialog.confirm).toHaveBeenCalledTimes(1);
 });
 
 test.each(['ordinary', 'shared'])('%s actual form protects dirty navigation but not pristine navigation', async (kind) => {

@@ -2,6 +2,40 @@
 
 [2.0.5](https://github.com/MubasharZafarBhatti/walleaf/releases/tag/v2.0.5) is the first public release since 1.3.0. The entries in between describe development builds. Their changes are included in 2.0.5.
 
+## 2.3.0 (Android build 28)
+
+- Add **This week** from Android’s widget picker or from **More → Settings → Home**. The original shortcut widget remains available.
+- Choose **This week** in Home sections to see daily spending, refunds and the change from the same days last week. Tap either chart for the current week’s activity.
+- The Android widget uses your main currency and respects your week start. Hide amounts and App lock conceal its figures, bars and spoken amounts.
+- This release also includes the local builds since 2.0.5, with linked expense refunds, Safe to spend estimates, optional recovery copies and the updated People totals.
+
+## 2.2.2 (Android build 27)
+
+- People shows outstanding totals in the header. Tap for a breakdown by person and select a direction to filter the list in the current currency.
+- Settled people stay searchable without displaying zero amounts.
+
+## 2.1.1 (Android build 22)
+
+- The Home spending summary reopens after repeated collapses. Inline panels now release their height constraint even if Android skips a layout event.
+- More opens Spending Plan directly between Accounts and Insights. Plan keeps Upcoming and Goals. Compare months is available in Spending Plan.
+
+## 2.1.0 (Android build 21)
+
+- Home defaults to Add and Split, with Today, Smart insights and Favourites below. The balance card uses a compact animated layout with an outlined progress track.
+- Categories sort alphabetically. Split shows participants and the new person field above the payer controls.
+- Tap the date and spending row below the transaction filters to reveal income, net and entry counts.
+- Accounts lives in More. Notification preferences live in Settings. Inline editors and settings panels expand from the selected control.
+
+## 2.1.0 (Android build 20)
+
+- Home now offers customizable shortcuts, a next payment card and global search. Activity supports exact amounts and ISO dates. Plan gathers upcoming bills, budgets and goals.
+- The People header moves and scales the same avatar, name and balance with the scroll position. Open an account for reconciliation history or compare spending changes by category in monthly reports.
+- Exact split totals include completed entries while you type. Assign the remainder to blank shares in one tap. Save explanations identify missing fields, and untouched forms can be dismissed directly.
+- The Home bell opens the notification inbox and clears the unread dot. Notification preferences are available from the inbox and Settings.
+- Duplicate manual transactions or recover them within 30 days. Linked settlements and recorded payments retain separate controls.
+- Improved dark theme contrast, amount masking, settings navigation and startup error recovery.
+- Optional local recovery copies and format 2 exports. Older backup formats are rejected before replacing data.
+
 ## 2.0.5
 
 - Switching Transactions to **By Entry** made the daily headings disappear. Both sort orders now show the date on the left and spending on the right. If a day spans several pages, the amount covers the full day under the current filters.

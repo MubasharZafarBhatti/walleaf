@@ -1,4 +1,5 @@
 import { nativeOptions, snoozeDate } from '../../features/alertOptions';
+import { publishAfterPayment } from '../../features/weekWidget';
 import { markResponse } from '../../features/alertJournal';
 import { Platform } from 'react-native';
 import { localNotificationApi } from './LocalNotificationApi';
@@ -241,7 +242,8 @@ export async function handleReminderAction(response: unknown, now = Date.now()):
         // eslint-disable-next-line @typescript-eslint/no-require-imports -- Lazy to avoid a module cycle with NotificationService.
         const { queueAppReminderReconciliation } = require('./NotificationService') as typeof import('./NotificationService');
         await queueAppReminderReconciliation(db).catch(() => undefined);
-        afterPayment?.();
+        if (afterPayment) afterPayment();
+        else await publishAfterPayment(db);
       }
     }
     await recordReminderAck(occurrence, tap.target.occurrenceDate, ack, now);

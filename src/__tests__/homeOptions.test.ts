@@ -14,10 +14,11 @@ test('balance filters do not mix currencies or fall back to exposing all balance
 });
 test('default, older and explicit shortcuts fit the available row', () => {
   const routes = (v:string) => selectedShortcuts(v).map(s => s.route);
-  expect(routes('Split')).toEqual(['Accounts']);
-  expect(routes('Insights')).toEqual(['Accounts','Insights']);
+  expect(routes('Split')).toEqual([]);
+  expect(routes('v2:Accounts,Insights')).toEqual(['Accounts','Insights']);
   expect(routes('v2:')).toEqual([]);
   expect(routes('v2:Accounts,Insights,Upcoming,Budget,Add,Split')).toEqual(['Accounts','Insights','Upcoming','Budget']);
+  expect(iconsOnly(4,360,1)).toBe(false);
   expect(iconsOnly(6,360,1)).toBe(true);
   expect(iconsOnly(3,360,1)).toBe(false);
   expect(iconsOnly(3,360,1.8)).toBe(true);

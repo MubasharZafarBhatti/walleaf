@@ -128,7 +128,6 @@ export async function validateBackupState(db: AppDb, backup: Backup): Promise<vo
     try { decodeSplitDefinition(split.split_definition as string | null, Number(split.total_amount_minor), participants as unknown as SplitParticipant[]); }
     catch { invalid('invalid shared expense method metadata.'); }
     if (split.split_definition && JSON.parse(String(split.split_definition)).version === 2) {
-      if (backup.schemaVersion < 12) invalid('legacy backup cannot contain modern shared accounting.');
       const definition = decodeSharedDefinition(String(split.split_definition), Number(split.total_amount_minor), participants as unknown as SplitParticipant[]);
       for (const payer of definition.payers) if (payer.identity !== 'SELF' && (!lookup.people.has(payer.identity.slice(7)) || lookup.people.get(payer.identity.slice(7))?.deleted_at)) invalid('shared payer references an unavailable Person.');
     }
@@ -143,7 +142,23 @@ export async function validateBackupState(db: AppDb, backup: Backup): Promise<vo
   }
   for (const row of data.person_entries) if (row.cash_effect_minor !== null && row.split_group_id === null) invalid('unexpected People cash override.');
   const eventOwners = new Set<string>();
-  const eventParents = [...data.split_groups, ...data.transactions.filter((t) => t.source !== 'SPLIT'), ...data.person_entries.filter((e) => e.split_group_id === null)];
+  const refunded = new Map<string, number>();
+  for (const row of data.transactions) {
+    if (row.source !== 'REFUND') continue;
+    const link = String(row.financial_event_id);
+    const id = link.slice('refund:'.length);
+    const original = lookup.transactions.get(id);
+    if (!link.startsWith('refund:') || !original || original.type !== 'EXPENSE' || original.source !== 'MANUAL' ||
+      row.type !== 'EXPENSE' || Number(row.amount_minor) >= 0 ||
+      (!row.deleted_at && (original.deleted_at || row.account_id !== original.account_id ||
+       row.category_id !== original.category_id || String(row.occurred_on) < String(original.occurred_on)))) invalid('invalid refund link.');
+    if (!row.deleted_at) {
+      const total = (refunded.get(id) ?? 0) - Number(row.amount_minor);
+      if (!Number.isSafeInteger(total) || total > Number(original?.amount_minor)) invalid('refunds exceed original expense.');
+      refunded.set(id, total);
+    }
+  }
+  const eventParents = [...data.split_groups, ...data.transactions.filter((t) => t.source !== 'SPLIT' && t.source !== 'REFUND'), ...data.person_entries.filter((e) => e.split_group_id === null)];
   for (const parent of eventParents) if (parent.financial_event_id !== null) {
     const event = String(parent.financial_event_id);
     if (eventOwners.has(event)) invalid('multiple independent records claim the same financial event.');
@@ -188,7 +203,7 @@ export async function validateBackupState(db: AppDb, backup: Backup): Promise<vo
     if (!source || !target || source.person_id !== target.person_id || source.cash_direction !== target.direction || source.id === target.id) invalid('invalid allocation/reconciliation source or target.');
     if (Number(source.available_minor) < 0 || Number(target.remaining_minor) < 0) invalid('allocation exceeds its source or obligation.');
     if (source.split_group_id !== null) {
-      if (backup.schemaVersion < 11 || !('id' in row)) invalid('unsupported obligation offset or unrelated choice.');
+      if (!('id' in row)) invalid('unsupported obligation offset or unrelated choice.');
       if (targets.get(source.id)?.group_id !== target.group_id || target.group_id === null) invalid('offset crosses group history.');
       sharedOffsetIds.add(String(row.id));
     }
@@ -197,7 +212,6 @@ export async function validateBackupState(db: AppDb, backup: Backup): Promise<vo
     let parsed: Record<string, unknown>;
     try { parsed = object(JSON.parse(String(request.request_json))); } catch { invalid('invalid settlement request.'); }
     if (Object.keys(parsed).some((key) => !['requestId', 'groupId', 'personId', 'accountId', 'occurredOn', 'targets', 'expectedRevision', 'expectedBalanceMinor', 'crossingConfirmed', 'offsets', 'nettingConfirmed', 'note', 'settlementCashMinor'].includes(key)) || ('crossingConfirmed' in parsed && typeof parsed.crossingConfirmed !== 'boolean') || ('nettingConfirmed' in parsed && typeof parsed.nettingConfirmed !== 'boolean') || ('note' in parsed && typeof parsed.note !== 'string')) invalid('unsupported settlement request fields.');
-    if (backup.schemaVersion < 11 && ('offsets' in parsed || 'nettingConfirmed' in parsed || 'note' in parsed)) invalid('legacy settlement has unsupported metadata.');
     const source = sources.get(request.source_entry_id);
     if (parsed.settlementCashMinor !== (source?.settlement_cash_minor ?? undefined)) invalid('settlement cash does not match the payment.');
     const offsetOnly = source?.split_group_id != null;

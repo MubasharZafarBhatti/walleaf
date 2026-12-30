@@ -113,7 +113,7 @@ export function buildInsightsSnapshot(input: {
   const categoryTotalMinor = categoryRows.reduce((sum, row) => addMoney(sum, row.amountMinor), 0);
   const categories = categoryRows.map((row) => ({
     ...row,
-    sharePercent: personalSpendingMinor > 0 ? Math.round((row.amountMinor / personalSpendingMinor) * 100) : 0,
+    sharePercent: categoryTotalMinor > 0 ? Math.round((row.amountMinor / categoryTotalMinor) * 100) : 0,
   }));
   const activeSubscriptions = input.subscriptions.filter(
     (subscription) =>

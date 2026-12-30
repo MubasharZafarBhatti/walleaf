@@ -119,3 +119,12 @@ test('archiving preserves shared Group and Budget history while stale financial 
   await expect(saveSharedExpensePosting(db, { title: 'Stale trip dinner', totalAmountMinor: 2000, categoryId: category.id, accountId: 'account_cash_default', occurredOn: todayLocal(), payerIsSelf: true, shares: [{ name: 'You', isSelf: true, shareMinor: 1000 }, { name: 'Ali', personId, isSelf: false, shareMinor: 1000 }] })).rejects.toThrow('expense category');
   expect(await db.getAllAsync('SELECT * FROM split_groups;')).toEqual(before);
 });
+
+test.each(['EXPENSE','INCOME'] as const)('new %s categories sort with built-ins ignoring case', async type=>{
+  await repo.createCategory(db,{type,name:'aaa supplies'});
+  await repo.createCategory(db,{type,name:'ZZZ personal'});
+  const names=(await repo.listCategories(db,type)).map(c=>c.name.toLowerCase());
+  expect(names).toEqual([...names].sort());
+  expect(names[0]).toBe('aaa supplies');
+  expect(names.at(-1)).toBe('zzz personal');
+});

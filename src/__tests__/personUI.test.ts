@@ -1,5 +1,6 @@
 import { act, createElement } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
+import * as preferences from '../features/device';
 import { runningBalances } from '../features/History';
 import { colors } from '../theme';
 import { FlatList, Keyboard, Text, TextInput, StyleSheet } from 'react-native';
@@ -236,6 +237,73 @@ test('archived Person Detail keeps history, removes money actions, and restores 
   await act(async () => secondary('Restore Person').props.onPress());
   expect(restorePerson).toHaveBeenCalledWith(mockData.db, 'ali', person.updated_at);
   expect(mockData.refresh).toHaveBeenCalledTimes(1);
+});
+
+const balanceButton = (testID = 'people-balance-toggle') =>
+  renderer!.root.findAllByProps({testID}).find(node=>typeof node.props.onPress==='function');
+const tapBalance = async (id?:string) => {
+  await act(async () => balanceButton(id)!.props.onPress());
+};
+
+test('People keeps settled contacts without a zero header or zero row amounts', async () => {
+  mockData.people = mockData.allPeople = [{ ...person, balance_minor: 0, balances:[{currency:'PKR',amountMinor:0}] }];
+  await render(PeopleScreen, {});
+  expect(balanceButton()).toBeUndefined();
+  const row = renderer!.root.findByType(ListRow);
+  expect(row.props.subtitle).toBe('Settled');
+  expect(row.props.right).toBeUndefined();
+});
+
+test('one-direction header opens, dismisses and reopens with only non-zero balances', async () => {
+  await render(PeopleScreen, {});
+  expect(balanceButton()!.props.accessibilityLabel).toBe('You get back Rs. 3,000');
+  expect(balanceButton('people-filter-incoming')).toBeUndefined();
+  for (const dismiss of ['dismiss-people-balances', 'people-balance-toggle']) {
+    await tapBalance();
+    expect(balanceButton()!.props.accessibilityState.expanded).toBe(true);
+    expect(balanceButton('people-filter-outgoing')).toBeUndefined();
+    const breakdown = balanceButton('people-filter-incoming')!;
+    expect(breakdown.findAllByType(Text).map(n=>n.props.children)).toContain('Ali');
+    await tapBalance(dismiss);
+    expect(balanceButton()!.props.accessibilityState.expanded).toBe(false);
+  }
+});
+
+test('the breakdown filters by direction in just the selected currency and clears when paid', async () => {
+  const mixed = { ...person, balances:[{currency:'PKR',amountMinor:300000},{currency:'USD',amountMinor:-999}] };
+  const second = {...person,id:'b',name:'Sara',balance_minor:-25125};
+  mockData.people = mockData.allPeople = [mixed,second,{...person,id:'c',name:'Ahmed',balance_minor:50000}];
+  await render(PeopleScreen, {});
+  expect(balanceButton()!.props.accessibilityLabel).toBe('You get back Rs. 3,500, You owe Rs. 251.25');
+  await tapBalance();
+  await tapBalance('people-filter-incoming');
+  const rows = () => renderer!.root.findAllByType(ListRow);
+  expect(rows().map(r=>r.props.title)).toEqual(['Ahmed','Ali']);
+  expect(rows()[1].props.subtitle).toBe('They owe you');
+  expect(renderer!.root.findAllByType(Text).map(n=>n.props.children)).not.toContain('- $9.99');
+  await act(async () => renderer!.root.findAllByProps({accessibilityLabel:'Clear balance filter'})[0].props.onPress());
+  expect(rows()).toHaveLength(3);
+  await tapBalance();
+  await tapBalance('people-filter-outgoing');
+  expect(rows().map(r=>r.props.title)).toEqual(['Sara']);
+  mockData.people = mockData.allPeople = [mixed,{...second,balance_minor:0}];
+  await act(async()=>renderer!.update(createElement(PeopleScreen,{navigation:mockNavigation,route:{params:{}}})));
+  expect(rows()).toHaveLength(2);
+  expect(balanceButton()!.props.accessibilityLabel).toBe('You get back Rs. 3,000');
+});
+
+test('outgoing-only header respects hidden amounts in labels and the breakdown', async () => {
+  const mask = jest.spyOn(preferences,'useAmountsHidden').mockReturnValue(true);
+  try {
+    mockData.people = mockData.allPeople = [{...person,balance_minor:-90000}];
+    await render(PeopleScreen,{});
+    expect(balanceButton()!.props.accessibilityLabel).toBe('You owe');
+    await tapBalance();
+    expect(balanceButton('people-filter-incoming')).toBeUndefined();
+    const labels=balanceButton('people-filter-outgoing')!.findAllByType(Text).map(n=>n.props.children);
+    expect(labels).toContain('••••');
+    expect(labels).not.toContain('Rs. 900');
+  } finally { mask.mockRestore(); }
 });
 
 test('one-shot People action uses an active Person ID, clears its route intent, and skips archived People', async () => {

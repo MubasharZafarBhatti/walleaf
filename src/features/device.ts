@@ -9,13 +9,15 @@ type Device = {
   memoryKb(): Promise<number>;
   powerState(): Promise<boolean>;
   shortcut(): Promise<string | null>;
+  updateWeek?(snapshot: string): Promise<void>;
+  pinWeek?(): Promise<boolean>;
   protect(text: string, password: string, decrypt: boolean): Promise<string>;
   statement(lines: string[]): Promise<string>;
 };
 export const device: Device | undefined = NativeModules?.WalleafDevice;
-type Preferences = { motion:string; masked:string; accountOrder:string; alerts: string; homeTools: string; lastBackup: string; theme: string; lock: string; haptic: string; collapsed: string; homeSection: string; homeBalance: string; quick: string; reminder: string; saver: boolean };
+type Preferences = { copies:string; motion:string; masked:string; accountOrder:string; alerts: string; homeTools: string; lastBackup: string; theme: string; lock: string; haptic: string; collapsed: string; homeSection: string; homeBalance: string; quick: string; reminder: string; saver: boolean };
 let state: Preferences = {
-  motion:'yes',masked:'no',accountOrder:'',alerts: '{}', homeTools: '{}', lastBackup: '', theme: 'Sage', lock: 'no', haptic: 'yes', collapsed: 'auto', homeSection: 'today', homeBalance: 'all', quick: 'none', reminder: 'no',
+  copies:'0',motion:'yes',masked:'no',accountOrder:'',alerts: '{}', homeTools: '{}', lastBackup: '', theme: 'Sage', lock: 'no', haptic: 'yes', collapsed: 'auto', homeSection: 'today,insights,favourites', homeBalance: 'all', quick: 'v2:', reminder: 'no',
   ...JSON.parse(device?.options || '{}'), saver: device?.batterySaver ?? false,
 };
 const started = performance.now();
@@ -34,6 +36,9 @@ function subscribe(listener: () => void) {
 }
 export const preferences = () => state;
 export const usePreferences = () => useSyncExternalStore(subscribe, preferences);
+// Screens with no ledger data still need to repaint when the palette changes.
+export const useThemeName = () => useSyncExternalStore(subscribe, () => state.theme);
+export const useAmountsHidden = () => useSyncExternalStore(subscribe, () => state.masked === 'yes');
 function update(change: Partial<Preferences>) {
   state = { ...state, ...change };
   observers.forEach((callback) => callback());

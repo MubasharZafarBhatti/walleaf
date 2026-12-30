@@ -185,16 +185,14 @@ test('a backup keeps every currency, and an older one-currency backup restores i
   await service.restore(text, async () => {});
   expect((await repo.listTransactions(db))[0].destination_amount_minor).toBe(2750000);
   expect((await repo.listBudgets(db, month)).map((budget) => budget.currency)).toEqual(['USD']);
-  // A backup from before multiple currencies showed every amount in its saved
-  // currency, whatever an account had stored: everything restores in that currency.
+  // Never guess the currency of older records.
   const legacy = JSON.parse(text) as Backup;
   legacy.schemaVersion = 13;
   legacy.data.transactions = [];
   stripCurrenciesForFixture(legacy);
-  await service.restore(JSON.stringify(legacy), async () => {});
-  expect((await repo.listAccounts(db)).map((account) => account.currency)).toEqual(['PKR', 'PKR']);
-  expect((await repo.listBudgets(db, month)).map((budget) => budget.currency)).toEqual(['PKR']);
-  expect((await repo.listGoals(db)).map((goal) => [goal.name, goal.currency]).sort()).toEqual([['Laptop', 'PKR'], ['Trip', 'PKR']]);
+  await expect(service.restore(JSON.stringify(legacy), async()=>{})).rejects.toThrow(/incompatible/);
+  expect((await repo.listTransactions(db))[0].destination_amount_minor).toBe(2750000);
+  expect((await repo.listBudgets(db, month)).map(b=>b.currency)).toEqual(['USD']);
 });
 
 test('upgrading puts every account in the currency the app was showing, so one-currency data stays one currency', async () => {

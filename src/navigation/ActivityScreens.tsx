@@ -1,4 +1,5 @@
-import { MotionView, easeLayout } from "../components/Motion";
+import { RefundPanel } from '../features/RefundPanel';
+import { MotionView, Reveal, easeLayout } from "../components/Motion";
 import { AdaptiveText as Text } from '../components/AdaptiveText';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
@@ -46,7 +47,7 @@ function DayHeading({day, totals}:{day:string;totals:DailyActivity[]}) {
   return <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:6,paddingVertical:10}}>
     <Text style={label}>{displayFullDate(day)}</Text>
     <View style={{marginLeft:'auto',maxWidth:'100%'}}>
-      {totals.map(d=><Text key={d.currency} style={[label,{textAlign:'right'}]}>Spent {formatMoney(d.spent,d.currency)}</Text>)}
+      {totals.map(d=><Text key={d.currency} style={[label,{textAlign:'right'}]}>{d.spent<0?'Net refunds':'Spent'} {formatMoney(Math.abs(d.spent),d.currency)}</Text>)}
     </View>
   </View>;
 }
@@ -54,11 +55,13 @@ function DayHeading({day, totals}:{day:string;totals:DailyActivity[]}) {
 export function ActivityListScreen({ navigation, route }: any) {
   const detail=route?.name==='RangeActivity';
   const initial=detail?route.params:{};
+  const [summaryKey,markSummary]=useState('');
   const [daily,setDaily]=useState<DailyActivity[]>([]);
   const [more,setMore]=useState(false);
-  const { db, transactions, entries, accounts, categories, people, groups, settings, setSetting, refresh } = useAppData();
+  const [summaryOpen,setSummaryOpen]=useState(false);
+  const { db, transactions, entries, accounts, categories, people, groups, settings, setSetting, refresh,currentDateKey } = useAppData();
   const accountLabel = useAccountLabel();
-  const { currencies } = useCurrencyInfo();
+  const { currencies, viewCurrency } = useCurrencyInfo();
   const [query, setQuery] = useState<string>(initial.query??'');
   // Saved choice: the list keeps the user's order across restarts until they tap again.
   const savedOrder = detail ? 'DATE' : activityOrderSetting(settings?.activity_sort_order);
@@ -70,7 +73,7 @@ export function ActivityListScreen({ navigation, route }: any) {
     if (db && !detail) void setSetting(db, 'activity_sort_order', next).then(refresh).catch(() => setOrder(order));
   };
   const [type, setType] = useState<ActivityType>(initial.type??'ALL');
-  const [range, setRange] = useState<ActivityRange>(detail?'CUSTOM':'ALL');
+  const [range, setRange] = useState<ActivityRange>(detail && initial.from && initial.to?'CUSTOM':'ALL');
   const [from, setFrom] = useState(dateKeyToInputDate(initial.from));
   const [to, setTo] = useState(dateKeyToInputDate(initial.to));
   const [advanced, setAdvanced] = useState(false);
@@ -94,12 +97,13 @@ export function ActivityListScreen({ navigation, route }: any) {
       const all=await listActivity(db,{type,range,from:inputDateToDateKey(from)??'',to:inputDateToDateKey(to)??'',query,accountId:account==='@home'?'':account,accountIds:account==='@home'?selectedIds:undefined,currency,categoryId:category,personId:person,groupId:group,order});
       const file=new File(Paths.cache,'Walleaf-activity-'+Date.now()+'.csv');
       file.create();
-      file.write(['Date,Type,Title,Account,Currency,Activity amount (full bill for splits)',...all.map(r=>[quote(r.occurred_on),quote(r.label),quote(r.title),quote(r.account_name),quote(r.currency),(r.amount_minor/100).toFixed(2)].join(','))].join('\r\n'));
+      file.write(['Date,Type,Title,Account,Currency,Activity amount (full bill for splits),Destination,Received currency,Received amount,Account paid for split,Personal share',...all.map(r=>[quote(r.occurred_on),quote(r.label),quote(r.title),quote(r.account_name),quote(r.currency),(r.amount_minor/100).toFixed(2),quote(r.destination_name||''),quote(r.destination_currency||''),r.type==='TRANSFER'?((r.destination_amount_minor??r.amount_minor)/100).toFixed(2):'',r.account_cash_minor==null?'':(r.account_cash_minor/100).toFixed(2),r.personal_share_minor==null?'':(r.personal_share_minor/100).toFixed(2)].join(','))].join('\r\n'));
       await sharing.shareAsync(file.uri,{mimeType:'text/csv',dialogTitle:'Save filtered activity privately'});
     }catch{showDialog({title:'Could not export activity',message:'Try again with a shorter date range.'});}
     finally{setExporting(false);}
   }
   const selection={type,range,from,to,account,category,currencyChoice,person,group};
+  const filterKey=JSON.stringify([selection,query,selectedIds,currency,currentDateKey]);
   const previous=useRef(selection);
   const [filterError,setFilterError]=useState('');
   const closeFilters=(apply:boolean)=>{
@@ -139,7 +143,7 @@ export function ActivityListScreen({ navigation, route }: any) {
   const totalsCache=useRef<{keys:unknown[];rows:DailyActivity[]}|null>(null);
   useEffect(() => {
     if (!db || advanced) return;
-    const inputs = [db, transactions, entries, groups, type, range, from, to, query, account, selectedIds, currency, category, person, group, retry, pageLimit, order];
+    const inputs = [db, transactions, entries, groups, type, range, from, to, query, account, selectedIds, currency, category, person, group, retry,currentDateKey, pageLimit, order];
     if (hasSnapshotRef.current && (!focused || (loadedFor.current?.length === inputs.length && inputs.every((value, index) => Object.is(value, loadedFor.current![index]))))) return;
     let active = true;
     if (!hasSnapshotRef.current) setLoading(true);
@@ -163,6 +167,7 @@ export function ActivityListScreen({ navigation, route }: any) {
         totalsCache.current={keys,rows:totals};
         const result=await listActivity(db!,filters);
         if (active) {
+          markSummary(filterKey);
           setDaily(totals);
           // Collapse a removed row only when the filters, page and sort are unchanged.
           if (focused && previousCount.current === result.length + 1 &&
@@ -179,11 +184,11 @@ export function ActivityListScreen({ navigation, route }: any) {
     }
     void load();
     return () => { active = false; };
-  }, [advanced,detail,db, focused, transactions, entries, groups, type, range, from, to, query, account, selectedIds, currency, category, person, group, retry, pageLimit, order]);
+  }, [advanced,filterKey,detail,db, focused, transactions, entries, groups, type, range, from, to, query, account, selectedIds, currency, category, person, group, retry,currentDateKey, pageLimit, order]);
   // Stable row renderer: a data refresh elsewhere re-renders this screen's header, not every loaded row.
   const renderRow = useCallback(({ item }: { item: ActivityRow }) => {
     const icon = activityIcon(item);
-    return <ListRow card icon={icon.name} iconTone={icon.tone} title={item.title} subtitle={activitySubtitle(item, '')} onPress={() => navigation.navigate('ActivityDetail', { kind: item.kind, sourceId: item.source_id })} right={<MoneyText amount={item.amount_minor} currency={item.currency} type={item.type === 'EXPENSE' ? 'negative' : item.type === 'INCOME' ? 'positive' : 'neutral'} />} />;
+    return <ListRow card icon={icon.name} iconTone={icon.tone} title={item.title} subtitle={item.type==='TRANSFER'?item.account_name+' → '+item.destination_name+(item.destination_amount_minor!=null?' · Received '+formatMoney(item.destination_amount_minor,item.destination_currency):''):activitySubtitle(item, '')} onPress={() => navigation.navigate('ActivityDetail', { kind: item.kind, sourceId: item.source_id })} right={<MoneyText amount={item.source==='REFUND'?-item.amount_minor:item.amount_minor} currency={item.currency} type={item.source==='REFUND'?'positive':item.type === 'EXPENSE' ? 'negative' : item.type === 'INCOME' ? 'positive' : 'neutral'} />} />;
   }, [navigation]);
   const filterSummary = [
     type !== 'ALL' && `Type: ${typeRows.find(([id]) => id === type)?.[1] ?? type}`,
@@ -196,17 +201,19 @@ export function ActivityListScreen({ navigation, route }: any) {
   ].filter(Boolean).join(' | ');
   const count=filterSummary?filterSummary.split(' | ').length:0;
   const byCurrency=new Map<string,{spent:number;earned:number;count:number}>();
-  if(detail) for(const d of daily){
+  const showRange=detail || range!=='ALL';
+  if(showRange) for(const d of daily){
     const total=byCurrency.get(d.currency)??{spent:0,earned:0,count:0};
     total.spent+=d.spent;total.earned+=d.earned;total.count+=d.count;
     byCurrency.set(d.currency,total);
   }
+  if(!byCurrency.size)byCurrency.set(currency||viewCurrency,{spent:0,earned:0,count:0});
   const bounds=range==='CUSTOM'?{from:inputDateToDateKey(from),to:inputDateToDateKey(to)}:activityDateBounds({range});
   const heading=bounds?.from && bounds?.to && bounds.from!==bounds.to && bounds.from.slice(0,7)===bounds.to.slice(0,7)
     ? Number(bounds.from.slice(-2))+'–'+Number(bounds.to.slice(-2))+' '+parseDateKey(bounds.from).toLocaleDateString(undefined,{month:'short'})+' '+bounds.from.slice(0,4)
     : bounds?.from && bounds?.to ? displayFullDate(bounds.from)+(bounds.from===bounds.to?'':' – '+displayFullDate(bounds.to)):'All dates';
   return <Screen>
-    {detail?<BackHeader title="Transactions"/>:<AppHeader title="Transactions" action={<Pressable accessibilityLabel="Manage categories" accessibilityRole="button" style={{padding: 12}} onPress={() => navigation.navigate('Categories')}><Ionicons name="pricetags-outline" color={colors.primary} size={22} /></Pressable>} />}
+    {detail?<BackHeader title="Transactions" action={!!daily.length && !error && <Pressable accessibilityRole="button" accessibilityLabel="Export filtered CSV" disabled={exporting} onPress={exportRange} style={{padding:12}}><Ionicons name="download-outline" size={20} color={colors.primary}/></Pressable>}/>:<AppHeader title="Transactions" action={<Pressable accessibilityLabel="Manage categories" accessibilityRole="button" style={{padding: 12}} onPress={() => navigation.navigate('Categories')}><Ionicons name="pricetags-outline" color={colors.primary} size={22} /></Pressable>} />}
     <FlatList
       data={rows}
       showsVerticalScrollIndicator={false}
@@ -218,17 +225,6 @@ export function ActivityListScreen({ navigation, route }: any) {
       onEndReachedThreshold={0.5}
       onEndReached={() => { if (rows.length >= pageLimit) setPageLimit((value) => value + ACTIVITY_PAGE); }}
       ListHeaderComponent={<View>
-        {detail && !error && <Card>
-          <View style={{flexDirection:'row',alignItems:'center'}}>
-            <Text style={{flex:1,color:colors.text,fontSize:17,fontWeight:'700'}}>{heading}</Text>
-            {!!daily.length && <Pressable accessibilityRole="button" accessibilityLabel="Export filtered CSV" disabled={exporting} onPress={exportRange} style={{padding:12}}><Ionicons name="download-outline" size={20} color={colors.primary}/></Pressable>}
-          </View>
-          {[...byCurrency].map(([code,t])=><View key={code}>
-            <Text style={{color:colors.muted}}>{t.count} {t.count===1?'entry':'entries'} · {code}</Text>
-            <Text style={{color:colors.text}}>Spent {formatMoney(t.spent,code)}{t.earned?' · Income '+formatMoney(t.earned,code):''}</Text>
-            {!!t.earned && !!t.spent && <Text style={{color:colors.text,fontWeight:'600'}}>Net {formatMoney(t.earned-t.spent,code)}</Text>}
-          </View>)}
-        </Card>}
         <TextField placeholder="Search activity" value={query} onChangeText={setQuery} />
         {/* Type and date range live in the Filter panel so the list starts higher on small screens. */}
         {/* Two equal halves, so neither button changes size when its label changes. */}
@@ -249,7 +245,7 @@ export function ActivityListScreen({ navigation, route }: any) {
           <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Dismiss filters" onPress={()=>closeFilters(false)}/>
           <MotionView enter effect="pop" style={{backgroundColor:colors.background,padding:16,width:'100%',alignSelf:'center',maxWidth:520,maxHeight:'90%',borderRadius:20}}>
           <Text style={{color:colors.text,fontSize:20,fontWeight:'700',marginBottom:12}}>Filters</Text>
-          <ScrollView keyboardShouldPersistTaps="handled">
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <Picker label="Type" value={type} setValue={(value) => setType(value as ActivityType)} rows={typeRows} />
           <Picker label="Date range" value={range} setValue={(value) => {
             if(['DAY','YESTERDAY','WEEK'].includes(value)){
@@ -257,30 +253,49 @@ export function ActivityListScreen({ navigation, route }: any) {
               setFrom(dateKeyToInputDate(addDays(end,value==='WEEK'?-6:0)));setTo(dateKeyToInputDate(end));setRange('CUSTOM');
             }else setRange(value as ActivityRange);
           }} rows={[rangeRows[0],['DAY','Today'],['YESTERDAY','Yesterday'],['WEEK','Last 7 days'],...rangeRows.slice(1)]} />
-          {range === 'CUSTOM' ? <>
+          <Reveal open={range==='CUSTOM'} origin="left">
             <TextField label="From" placeholder="DD-MM-YYYY" value={from} onChangeText={setFrom} />
             <TextField label="To" placeholder="DD-MM-YYYY" value={to} onChangeText={setTo} />
 
-          </> : null}
+          </Reveal>
 
           <Picker label="Account" value={account} setValue={setAccount} rows={ [['', 'All accounts'], ...(selectedIds?.length?[['@home','Home accounts']]:[]), ...accounts.map((a) => [a.id, accountLabel(a)])] } />
            <Picker label="Category" value={category} setValue={setCategory} rows={ [['', 'All categories'], ...categoryRows(categories.filter((c) => !c.is_archived || c.id === category))] } />
-          <SecondaryButton title={more?'Fewer filters':'More filters'} onPress={()=>setMore(!more)}/>
-          {more&&<>
+          <SecondaryButton expanded={more} title={more?'Fewer filters':'More filters'} onPress={()=>setMore(!more)}/>
+          <Reveal open={more}>
           {currencies.length > 1 ? <Picker label="Currency" value={currency} setValue={setCurrencyChoice} rows={[['', 'All currencies'], ...currencies.map((code) => [code, currencyRows.find(([id]) => id === code)?.[1] ?? code])]} /> : null}
           <Picker label="Person" value={person} setValue={setPerson} rows={ [['', 'All people'], ...people.map((p) => [p.id, p.name])] } />
           <Picker label="Group" value={group} setValue={setGroup} rows={ [['', 'All groups'], ...groups.map((g) => [g.id, g.name])] } />
-          </>}
+          </Reveal>
           </ScrollView>
           {!!filterError&&<Text style={{color:colors.negative}}>{filterError}</Text>}
           <View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}><SecondaryButton title="Clear filters" onPress={() => { setAccount(''); setCurrencyChoice(''); setCategory(''); setPerson(''); setGroup(''); setType('ALL'); setRange('ALL'); }} /></View><View style={{flex:1}}><PrimaryButton title="Apply filters" onPress={()=>closeFilters(true)}/></View></View>
           </MotionView></View></Modal> : null}
-        {!detail&&range!=='ALL'&&bounds?.from&&bounds?.to&&!error&&<SecondaryButton title="View range summary" onPress={()=>navigation.navigate('RangeActivity',{...selection,...bounds,currency,query})}/>}
-        {!advanced&&!!filterSummary&&<MotionView enter trigger={filterSummary} style={{flexDirection:'row',flexWrap:'wrap',gap:6,marginBottom:8}}>
-          {filterSummary.split(' | ').filter(tag=>!detail||!tag.startsWith('Dates:')).map(tag=><Pressable key={tag} accessibilityRole="button" accessibilityLabel={'Remove '+tag}
+        {showRange && !error && !advanced && summaryKey===filterKey && <>
+          <Pressable accessibilityRole="button" accessibilityState={{expanded:summaryOpen}}
+            accessibilityHint="Show entry count, income and net" disabled={!daily.length && detail}
+            onPress={()=>setSummaryOpen(v=>!v)}
+            style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:6,minHeight:44,paddingVertical:6}}>
+            <Text style={{fontSize:14,fontWeight:'600',color:colors.text}}>{heading}</Text>
+            <View style={{marginLeft:'auto',maxWidth:'100%'}}>
+              {[...byCurrency].map(([code,total])=><Text key={code} style={{textAlign:'right',fontWeight:'700',color:colors.text}}>{total.spent<0?'Net refunds':'Spent'} {formatMoney(Math.abs(total.spent),code)}</Text>)}
+            </View>
+            {(!!daily.length || !detail) && <Ionicons name={summaryOpen?'chevron-up':'chevron-down'} size={16} color={colors.primary}/>}
+          </Pressable>
+          <Reveal open={summaryOpen && (!!daily.length || !detail)}>
+            {[...byCurrency].map(([code,t])=><View key={code} style={{marginBottom:8}}>
+              <Text style={{color:colors.muted}}>{t.count} {t.count===1?'entry':'entries'} · {code}</Text>
+              <Text style={{color:colors.text}}>Income {formatMoney(t.earned,code)} · Net {formatMoney(t.earned-t.spent,code)}</Text>
+            </View>)}
+            {!detail && <SecondaryButton title="Clear date range" onPress={()=>{setRange('ALL');setSummaryOpen(false)}}/>}
+            {!detail && bounds?.from && bounds?.to && <SecondaryButton title="View range summary" onPress={()=>navigation.navigate('RangeActivity',{...selection,...bounds,currency,query})}/>}
+          </Reveal>
+        </>}
+        {!advanced&&filterSummary.split(' | ').some(t=>t&&!t.startsWith('Dates:'))&&<MotionView enter trigger={filterSummary} style={{flexDirection:'row',flexWrap:'wrap',gap:6,marginBottom:8}}>
+          {filterSummary.split(' | ').filter(tag=>!tag.startsWith('Dates:')).map(tag=><Pressable key={tag} accessibilityRole="button" accessibilityLabel={'Remove '+tag}
             style={{paddingHorizontal:10,minHeight:44,justifyContent:'center',maxWidth:'100%',backgroundColor:colors.surface,borderRadius:16}}
             onPress={()=>{easeLayout();switch(tag.split(':')[0]){
-              case 'Type':setType('ALL');break;case 'Dates':setRange('ALL');break;case 'Currency':setCurrencyChoice('');break;
+              case 'Type':setType('ALL');break;case 'Currency':setCurrencyChoice('');break;
               case 'Account':setAccount('');break;case 'Category':setCategory('');break;case 'Person':setPerson('');break;case 'Group':setGroup('');break;
             }}}><Text style={{color:colors.primary}}>{tag} ×</Text></Pressable>)}
         </MotionView>}
@@ -290,7 +305,7 @@ export function ActivityListScreen({ navigation, route }: any) {
       ListEmptyComponent={<EmptyState title={!hasSnapshot && loading ? 'Loading activity...' : invalidRange ? 'Check your date range.' : !hasSnapshot && error ? 'Activity unavailable.' : query.trim() || type !== 'ALL' || range !== 'ALL' || account || currency || category || person || group ? 'No matching activity.' : 'No activity yet.'} subtitle="Expenses, income, money moved, People and shared bills appear here." />}
       renderItem={info=>{
         const day=info.item.occurred_on;
-        const heading=(info.index===0 || (info.index>0 && rows[info.index-1]?.occurred_on!==day));
+        const heading=!(bounds?.from && bounds.from===bounds.to && summaryKey===filterKey) && (info.index===0 || (info.index>0 && rows[info.index-1]?.occurred_on!==day));
         const row=renderRow(info);
         return heading?<><DayHeading day={day} totals={dailyByDate.get(day)??[]}/>{row}</>:row;
       }}
@@ -308,6 +323,7 @@ export function ActivityDetailScreen({ navigation, route }: any) {
   const form = useSubmitGuard(refresh);
   const dirty = useDirtyForm(false, form.isSaving);
   const confirmChange = useConfirmActivityChange();
+  const [refundActive,setRefundActive]=useState(false);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -396,7 +412,7 @@ export function ActivityDetailScreen({ navigation, route }: any) {
         if (!await confirmChange([detail.transaction], [], [], [])) return;
         await deleteTransaction(db, detail.transaction.id, detail.transaction.updated_at);
       }
-      await form.saved('Activity deleted', () => dirty.leave(() => navigation.goBack()), true);
+      await form.saved(detail.transaction ? 'Deleted · Undo in More → Recently deleted' : 'Activity deleted', () => dirty.leave(() => navigation.goBack()), true);
     } catch (e) { showDialog({ title: 'Could not delete', message: e instanceof Error ? e.message : 'Please reopen this activity.' }); }
   });
   if (!detail) return <FormScreen title="Activity"><EmptyState title={error || 'Loading activity...'} />{error ? <SecondaryButton title="Retry" onPress={() => setRetry(retry + 1)} /> : null}</FormScreen>;
@@ -422,7 +438,7 @@ export function ActivityDetailScreen({ navigation, route }: any) {
       {row.source === 'PLANNED' ? <Text style={{ color: colors.text }}>Planned payment occurrence</Text> : null}
       {row.source === 'SUBSCRIPTION' ? <Text style={{ color: colors.text }}>Subscription payment</Text> : null}
       {detail.subscriptionId ? <SecondaryButton title="View Subscription" onPress={() => navigation.navigate('SubscriptionDetail', { subscriptionId: detail.subscriptionId })} /> : null}
-       <MoneyText amount={row.amount_minor} style={{ fontSize: 28, textAlign: 'center' }} />
+       <MoneyText amount={row.source==='REFUND'?-row.amount_minor:row.amount_minor} style={{ fontSize: 28, textAlign: 'center' }} />
       <Text style={{ color: colors.text, textAlign: 'center' }}>{displayFullDate(row.occurred_on)}</Text>
       {detail.entry?.settlement_cash_minor != null ? (
         <Text style={{ color: colors.text, marginTop: spacing.sm, textAlign: 'center' }}>
@@ -453,8 +469,13 @@ export function ActivityDetailScreen({ navigation, route }: any) {
         {detail.entry ? <Text style={{ color: colors.text }}>Global People label: {detail.entry.type === 'GIVEN' || detail.entry.type === 'PAID_BACK' ? 'Given' : detail.entry.type === 'BORROWED_FROM' || detail.entry.type === 'RECEIVED_BACK' ? 'Received' : 'Adjustment'}</Text> : null}
       </> : null}
     </Card>
-    {reason ? <Text style={{ color: colors.muted }}>{detail.paymentDeletion ? 'Edit future tracking separately. Delete Transaction removes only this recorded payment and its occurrence history.' : reason}</Text> : <>
+    {transaction && (transaction.source==='REFUND'||(transaction.source==='MANUAL'&&transaction.type==='EXPENSE'&&!transaction.group_id)) && <RefundPanel onActive={setRefundActive} key={transaction.id} transaction={transaction} currency={row.currency} back={()=>navigation.goBack()}/>}
+    {refundActive?null:reason ? <Text style={{ color: colors.muted }}>{detail.paymentDeletion ? 'Edit future tracking separately. Delete Transaction removes only this recorded payment and its occurrence history.' : reason}</Text> : <>
       <PrimaryButton title={shared ? 'Edit Shared Expense' : 'Edit'} disabled={form.saving} onPress={() => shared ? navigation.navigate('Split', { shared }) : detail.entry && row.kind === 'person' ? navigation.navigate('PersonEntryForm', { personId: detail.entry.person_id, entry: detail.entry }) : navigation.navigate('TransactionForm', { transaction })} />
+      {transaction && transaction.source==='MANUAL' && transaction.type!=='ADJUSTMENT' && <SecondaryButton title="Duplicate transaction" disabled={form.saving}
+        onPress={()=>navigation.navigate('TransactionForm',{ type:transaction.type,accountId:transaction.account_id,
+          copy:{amount:String(transaction.amount_minor/100),title:transaction.title,note:transaction.note,category:transaction.category_id,
+            dest:transaction.destination_account_id,received:transaction.destination_amount_minor?String(transaction.destination_amount_minor/100):''} })}/>}
       <SecondaryButton title={shared ? 'Delete Shared Expense' : 'Delete'} disabled={form.saving} onPress={remove} />
     </>}
     {detail.entry && isSettlement(detail.entry) && (!detail.allocations?.length || detail.entry.settlement_cash_minor != null || detail.entry.id.startsWith('settled_')) ?

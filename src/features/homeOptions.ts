@@ -4,6 +4,7 @@ export const homeSections = [
   ['recent', 'Recent Activity'],
   ['goals', 'Savings goals'],
   ['limits', 'Category budgets'],
+  ['week', 'This week'],
   ['month', 'Monthly summary'],
   ['safe', 'Safe to spend'],
   ['favourites', 'Favourite expenses'],
@@ -27,6 +28,7 @@ export function selectedSections(value: string) {
 }
 
 export const shortcuts = [
+  { route: 'Move', label:'Move', icon:'swap-horizontal-outline' },
   { route: 'Accounts', label: 'Accounts', icon: 'wallet-outline' },
   { route: 'Insights', label: 'Insights', icon: 'stats-chart-outline' },
   { route: 'Upcoming', label: 'Upcoming', icon: 'calendar-outline' },
@@ -34,13 +36,12 @@ export const shortcuts = [
 ] as const;
 
 export function selectedShortcuts(value: string) {
-  // Retain an existing 1.6 shortcut alongside the new Accounts default.
-  const ids = value.startsWith('v2:') ? value.slice(3).split(',') : ['Accounts', value];
+  const ids = value.startsWith('v2:') ? value.slice(3).split(',') : [];
   return shortcuts.filter(s => ids.includes(s.route));
 }
 
 export function iconsOnly(count: number, width: number, fontScale: number) {
-  return (width - 32 - (count - 1) * 4) / count < 30 + (count > 2 ? 70 : 38) * fontScale;
+  return (width - 32 - (count - 1) * 4) / count < 12 + (count > 2 ? 63 : 38) * fontScale;
 }
 
 export const individual = (value: string) => value.startsWith('each:');

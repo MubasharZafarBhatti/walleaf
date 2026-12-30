@@ -1,4 +1,11 @@
-import type { Account, Goal, GoalEntry, PersonEntry, Transaction } from '../../types/models';
+import { percentage } from '../../utils/progress';
+import type {
+  Account,
+  Goal,
+  GoalEntry,
+  PersonEntry,
+  Transaction,
+} from '../../types/models';
 import { calculateAccountBalance } from '../finance/FinanceService';
 import { parseDateKey, todayLocal } from '../../utils/date';
 
@@ -23,6 +30,29 @@ export function calculateGoalSaved(
   );
 }
 
+export function estimatedCompletion(
+  remaining: number,
+  entries: GoalEntry[],
+  today = todayLocal(),
+) {
+  if (remaining <= 0) return null;
+  const start = parseDateKey(today);
+  start.setDate(start.getDate() - 89);
+  const net = entries
+    .filter(
+      (e) =>
+        !e.deleted_at &&
+        e.occurred_on <= today &&
+        parseDateKey(e.occurred_on) >= start,
+    )
+    .reduce((n, e) => n + goalEntryDelta(e.type, e.amount_minor), 0);
+  if (net <= 0) return null;
+  const days = Math.ceil((remaining / net) * 90);
+  if (days > 36500) return null;
+  const date = parseDateKey(today);
+  date.setDate(date.getDate() + days);
+  return date;
+}
 export function calculateGoalRemaining(
   targetMinor: number,
   savedMinor: number,
@@ -35,7 +65,7 @@ export function calculateGoalProgress(
   savedMinor: number,
 ): number {
   if (targetMinor <= 0) return 0;
-  return Math.min(999, Math.max(0, Math.round((savedMinor / targetMinor) * 100)));
+  return percentage(savedMinor, targetMinor);
 }
 
 export function getGoalOverBalance(
@@ -52,7 +82,8 @@ export function getGoalOverBalance(
   return savedMinor > balanceMinor ? { balanceMinor } : null;
 }
 
-export type GoalStatus = 'IN_PROGRESS' | 'NEEDS_ATTENTION' | 'COMPLETED' | 'ARCHIVED';
+export type GoalStatus =
+  'IN_PROGRESS' | 'NEEDS_ATTENTION' | 'COMPLETED' | 'ARCHIVED';
 
 export function getGoalStatus(
   goal: Pick<Goal, 'target_amount_minor' | 'target_date' | 'is_archived'>,

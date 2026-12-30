@@ -1,3 +1,4 @@
+import {useDirtyForm} from '../hooks/useDirtyForm';
 import { AdaptiveText as Text } from '../components/AdaptiveText';
 import { daySummary } from './daySummary';
 import { calendarDestination } from '../services/activity/ActivityService';
@@ -35,7 +36,8 @@ import { validMoneyInput } from '../utils/formValidation';
 import { calculateAccountBalance } from '../services/finance/FinanceService';
 import { homeAccounts, homeSections, selectedSections } from './homeOptions';
 import { saveOption, usePreferences } from './device';
-import { bills, calendarPages, capacity, dayDistance, nextPayday, priorPeriod, totals } from './overview';
+import { spendingEstimate } from '../services/finance/Forecast';
+import { bills, calendarPages, dayDistance, priorPeriod, totals } from './overview';
 import { readOptions } from './alertOptions';
 
 const shortNames: Record<string, string> = {
@@ -43,6 +45,7 @@ const shortNames: Record<string, string> = {
   limits: 'Budgets',
   goals: 'Goals',
   month: 'Month',
+  week: 'This week',
   safe: 'Available',
   calendar: 'Calendar',
   insights: 'Insights',
@@ -105,7 +108,7 @@ type Tools = {
   percent: string;
   favourites: Favourite[];
 };
-function tools(raw: string, currency: string): Tools {
+export function tools(raw: string, currency: string): Tools {
   return {
     anchor: '',
     cycle: 'month',
@@ -137,6 +140,9 @@ export function HomeToolSettings({ navigation, route }: any) {
     },
   );
   const [busy, setBusy] = useState(false);
+  const draft=JSON.stringify([cfg,date,item]);
+  const [baseline]=useState(draft);
+  const guard=useDirtyForm(draft!==baseline,()=>busy);
   const fav = section === 'favourites';
   async function save(remove = false) {
     if (busy) return;
@@ -168,7 +174,7 @@ export function HomeToolSettings({ navigation, route }: any) {
     setBusy(true);
     try {
       await saveOption('homeTools', JSON.stringify({ ...JSON.parse(homeTools), [currency]: next }));
-      navigation.goBack();
+      guard.leave(()=>navigation.goBack());
     } catch {
       setBusy(false);
       showDialog({ title: 'Could not save Home preferences' });
@@ -239,8 +245,7 @@ export function HomeToolSettings({ navigation, route }: any) {
             onChangeText={(reserve) => set({ ...cfg, reserve })}
           />
           <Text style={{ color: colors.muted }}>
-            Exclude funds already kept in an unselected account. Expected income is never counted as available
-            cash.
+            Linked goals are reserved automatically. Only enter additional savings held in selected accounts. Expected income is excluded.
           </Text>
           <Picker
             label="Savings estimate"
@@ -269,7 +274,7 @@ export function ExtraPanel({ section, scoped, navigation }: { section: string; s
   } = useAppData();
   const { alerts, homeTools, lastBackup, homeBalance,homeSection } = usePreferences();
   const hasTabs=selectedSections(homeSection).length>1;
-  const { currency, transactions, plannedPayments, subscriptions, budgets, entries } = scoped;
+  const { currency, transactions, plannedPayments, subscriptions, entries } = scoped;
   const cfg = tools(homeTools, currency);
   const openingActivity=useRef(false);
   const {showDialog}=useAppDialog();
@@ -292,7 +297,6 @@ export function ExtraPanel({ section, scoped, navigation }: { section: string; s
   const start = today.slice(0, 7) + '-01';
   const selected = homeAccounts(accounts, homeBalance, currency);
   const month = totals(transactions, start, today);
-  const limit = budgets.find((b) => !b.category_id)?.amount_minor;
   const active = accounts.filter((a) => !a.is_archived && a.currency === currency);
   const balance = (a: (typeof active)[number]) => calculateAccountBalance(a, transactions, entries);
   const line = (title: string, value: string, open?: () => void) => (
@@ -339,15 +343,7 @@ export function ExtraPanel({ section, scoped, navigation }: { section: string; s
         </>
       );
     if (section === 'safe' || section === 'payday') {
-      const payday = nextPayday(today, cfg.anchor, cfg.cycle);
-      const days = dayDistance(today, payday);
-      const chosen = active.filter((a) => !cfg.accounts.length || cfg.accounts.includes(a.id));
-      const cash = chosen.reduce((sum, a) => sum + balance(a), 0);
-      const reserved = bills(plannedPayments, subscriptions, addDays(payday, -1))
-        .filter((r) => chosen.some((a) => a.id === r.account))
-        .reduce((sum, b) => sum + b.amount, 0);
-      const savings = moneyToMinorUnits(cfg.reserve || '0');
-      const result = capacity(cash, reserved, savings, limit == null ? null : limit - month.spent, days);
+      const {payday,days,cash,reserved,savings,linked,result}=spendingEstimate(scoped,accounts,cfg,today);
       return (
         <>
           {line('Next payday', displayDate(payday) + ' · ' + days + ' days')}
@@ -355,7 +351,8 @@ export function ExtraPanel({ section, scoped, navigation }: { section: string; s
           {line('Per day', fmt(result.daily))}
           {line('Available accounts', fmt(cash))}
           {line('Unpaid bills', fmt(reserved), () => navigation.navigate('Upcoming'))}
-          {line('Savings reserve', fmt(savings))}
+          {line('Linked savings', fmt(linked))}
+          {line('Separate reserve', fmt(savings))}
           <Text style={{ color: colors.muted }}>
             Estimate based on selected accounts and unpaid bills before payday, capped by this month’s remaining
             plan after bills.
@@ -385,9 +382,9 @@ export function ExtraPanel({ section, scoped, navigation }: { section: string; s
       const groups = [...daily.categories].sort((a,b)=>b[1]-a[1]);
       const show = (category = '') => navigation.navigate('RangeActivity',{from:today,to:today,currency,category,account:scope.length===1?scope[0].id:'',accountIds:scope.length>1?scope.map(a=>a.id):undefined});
       return <>
-        {scope.length<active.length && <Text style={{color:colors.muted}}>{scope.length===1?'Selected account':scope.length+' selected accounts'}</Text>}
+        {scope.length<active.length && <Text style={{color:colors.muted}}>Selected accounts</Text>}
         {!!selected.length && line('Starting balance', fmt(opening))}
-        {line(groups.length===1?'Spent · '+(categories.find(c=>c.id===groups[0][0])?.name??'Other'):'Spent today', fmt(daily.spent),groups.length===1?()=>show(groups[0][0]):undefined)}
+        {line(daily.spent<0?'Net refunds':groups.length===1?'Spent · '+(categories.find(c=>c.id===groups[0][0])?.name??'Other'):'Spent today', fmt(Math.abs(daily.spent)),groups.length===1?()=>show(groups[0][0]):undefined)}
         {!!daily.income && line('Earned today', fmt(daily.income))}
         {groups.length>1 && groups.slice(0,3).map(([id,n])=><Pressable key={id} accessibilityRole="button" onPress={()=>show(id)}
           style={{flexDirection:'row',alignItems:'center',minHeight:44,gap:8}}>

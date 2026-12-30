@@ -1,5 +1,6 @@
 import { themedStyles , colors, spacing } from '../theme';
-import { Text, View, StyleSheet } from 'react-native';
+import { AdaptiveText as Text } from './AdaptiveText';
+import { View, StyleSheet } from 'react-native';
 import { calculateSharedBill, type Contribution } from '../services/split/SharedBillCalculation';
 import { type SplitMethod, type SplitParticipantInput } from '../services/split/SplitService';
 import { moneyToMinorUnits } from '../utils/money';
@@ -24,7 +25,7 @@ export function SharedBillSummary({ result, totalMinor, payers, participants, me
     <Text style={{ color: colors.text }}>{historical ? 'Your final share' : 'Your personal expense'}: {fmt(result.userShareMinor)}</Text>
     <Text style={{ color: colors.text }}>Your position after this bill</Text><Text style={{ color: colors.text }}>{billPositionText(result.userNetMinor, fmt)}</Text>
     <Text style={styles.heading}>Who paid</Text>
-    {payers.map(payer => <Text key={payer.identity}>{label(payer.identity)} — {fmt(payer.paidMinor)}</Text>)}
+    {payers.map(payer => <Text key={payer.identity} style={{ color: colors.text }}>{label(payer.identity)} — {fmt(payer.paidMinor)}</Text>)}
     <Text style={styles.heading}>Final shares</Text>
     {result.shares.map((share, index) => <View key={participants[index].key}>
       {historical ? <ListRow title={share.isSelf ? 'You' : share.name} right={<MoneyText amount={share.shareMinor} />} /> : <Text style={{ color: colors.text }}>{share.isSelf ? 'You' : share.name} — {fmt(share.shareMinor)}</Text>}
@@ -32,12 +33,12 @@ export function SharedBillSummary({ result, totalMinor, payers, participants, me
     </View>)}
     <LabelWithInfo label={historical ? 'Settlement plan' : 'Suggested settlement'} info={historical ? 'Who should pay whom on the original bill. Later payments and confirmed offsets are shown in Group settlements. This plan does not record a payment.' : 'Who should pay whom. This plan does not record a payment.'} textStyle={styles.heading} />
     {collector ? <Text style={styles.muted}>{collector === 'SELF' ? 'You collect' : `${label(collector)} collects`} from everyone who owes and {collector === 'SELF' ? 'pay' : 'pays'} back everyone who paid extra.</Text> : null}
-    {result.routes.length ? result.routes.map((route, index) => <Text key={`${route.from}:${route.to}:${index}`}>{label(route.from)} {route.from === 'SELF' ? 'pay' : 'pays'} {label(route.to)} — {fmt(route.amountMinor)}</Text>) : <Text style={{ color: colors.text }}>No payment is needed for this bill.</Text>}
+    {result.routes.length ? result.routes.map((route, index) => <Text key={`${route.from}:${route.to}:${index}`} style={{ color: colors.text }}>{label(route.from)} {route.from === 'SELF' ? 'pay' : 'pays'} {label(route.to)} — {fmt(route.amountMinor)}</Text>) : <Text style={{ color: colors.text }}>No payment is needed for this bill.</Text>}
   </View>;
 }
 
 const styles = themedStyles(() => StyleSheet.create({
-  sections: { gap: spacing.sm },
-  heading: { color: colors.text, fontWeight: '700', fontSize: 16, marginTop: spacing.md },
+  sections: { gap: spacing.xs },
+  heading: { color: colors.text, fontWeight: '700', fontSize: 16, marginTop: spacing.sm },
   muted: { color: colors.muted },
 }));

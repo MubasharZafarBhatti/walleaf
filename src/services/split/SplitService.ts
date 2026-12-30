@@ -63,7 +63,7 @@ export function calculateSplit(input: {
   if (!Number.isSafeInteger(totalMinor) || totalMinor <= 0)
     return invalid('Enter a total amount greater than zero.');
   const common = input.commonCostMinor ?? 0;
-  if (!Number.isSafeInteger(common) || common < 0 || (method !== 'Exact' && common !== 0)) return invalid('Common cost must be a nonnegative minor-unit amount for Exact split.');
+  if (method !== 'Exact' && common !== 0) return invalid('Common cost is available only for Exact splits.');
   if (participants.length < minimum)
     return invalid(`Choose at least ${minimum} participant${minimum === 1 ? '' : 's'}.`);
   const identities = participants.map((participant) => participant.isSelf ? 'SELF' : participant.personId ?? participant.key);
@@ -77,10 +77,14 @@ export function calculateSplit(input: {
 
   if (method === 'Exact') {
     const parsed = participants.map((participant) => moneyStringToMinor(values[participant.key] ?? ''));
-    if (parsed.some((value) => value === null)) return invalid('Enter a valid amount for every participant.');
-    const amounts = parsed as number[];
-    const allocatedMinor = amounts.reduce((sum, value) => sum + value, common);
+    // Count completed fields while editing, but never create shares from an incomplete bill.
+    const validCommon = Number.isSafeInteger(common) && common >= 0;
+    const amounts = parsed.filter((value): value is number => value !== null);
+    const allocatedMinor = amounts.reduce((sum, value) => sum + value, validCommon ? common : 0);
     if (!Number.isSafeInteger(allocatedMinor)) return invalid('The allocated total is outside the supported range.');
+    if (!validCommon) return invalid('Enter a valid combined cost of zero or more.', String(allocatedMinor), allocatedMinor);
+    if (amounts.length !== participants.length)
+      return invalid('Enter a valid amount for every participant. Enter 0 for anyone with no individual cost.', String(allocatedMinor), allocatedMinor);
     if (allocatedMinor !== totalMinor)
       return invalid(allocatedMinor < totalMinor ? 'Exact amounts are under the bill total.' : 'Exact amounts are over the bill total.', String(allocatedMinor), allocatedMinor);
     const commonShares = distributeRemainder(common, participants.length);

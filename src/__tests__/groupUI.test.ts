@@ -1,3 +1,4 @@
+import * as groupRepo from '../database/repositories/queries';
 /// <reference types="node" />
 import { DatabaseSync } from 'node:sqlite';
 import * as SQLite from 'expo-sqlite';
@@ -122,7 +123,7 @@ test('ordinary focus refresh preserves visible groups without native spinner, in
   await render(GroupListPanel);
   const before = renderer!.root.findByType(FlatList).props.data.map((row: any) => row.group.id);
   let release!: (value: Group[]) => void;
-  const load = jest.spyOn(repo, 'listGroups').mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+  const load = jest.spyOn(groupRepo, 'listGroups').mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
   await act(async () => { mockFocused = false; renderer!.update(createElement(GroupListPanel, { navigation: mockNavigation })); });
   await act(async () => { mockFocused = true; renderer!.update(createElement(GroupListPanel, { navigation: mockNavigation })); });
   expect(renderer!.root.findByType(FlatList).props.data.map((row: any) => row.group.id)).toEqual(before);
@@ -141,7 +142,7 @@ test('People/Groups visibility switching retains panel snapshot and returns with
   await act(async () => renderer!.update(createElement(GroupListPanel, { navigation: mockNavigation, active: false })));
   expect(renderer!.root.findAllByType(FlatList).length).toBe(0);
   let release!: (groups: Group[]) => void;
-  const read = jest.spyOn(repo, 'listGroups').mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+  const read = jest.spyOn(groupRepo, 'listGroups').mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
   await act(async () => renderer!.update(createElement(GroupListPanel, { navigation: mockNavigation, active: true })));
   expect(renderer!.root.findByType(FlatList).props.data.map((row: any) => row.group.id)).toEqual(ids);
   expect(renderer!.root.findByType(FlatList).props.refreshing).toBe(false);

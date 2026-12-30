@@ -1,3 +1,4 @@
+import appConfig from '../../../app.json';
 import * as SQLite from 'expo-sqlite';
 import type { AppDb } from '../../database/database';
 import { migration6 } from '../../database/migration6';
@@ -50,7 +51,7 @@ export class BackupService {
       const filter = table === 'app_settings' ? " WHERE key NOT IN ('local_backup_restored', 'notifications_last_response')" : '';
       data[table] = await db.getAllAsync<BackupRow>(`SELECT * FROM "${table}"${filter} ORDER BY ${order}`);
     }
-    return { app: BACKUP_APP, backupVersion: BACKUP_VERSION, schemaVersion: BACKUP_SCHEMA_VERSION, appVersion: '1.6.0', createdAt, data };
+    return { app: BACKUP_APP, backupVersion: BACKUP_VERSION, schemaVersion: BACKUP_SCHEMA_VERSION, appVersion: appConfig.expo.version, createdAt, data };
   }
 
   private async insert(db: AppDb, backup: Backup, columns: BackupColumns) {
@@ -72,7 +73,7 @@ export class BackupService {
       const { columns } = await this.schema(db);
       const backup = await this.read(db, columns);
       await db.execAsync('COMMIT'); transaction = false;
-      const text = JSON.stringify(backup, null, 2);
+      const text = JSON.stringify(backup);
       if (backupTextBytes(text) > MAX_BACKUP_BYTES || BACKUP_TABLES.reduce((count, table) => count + backup.data[table].length, 0) > 100000) invalid('this dataset exceeds the supported backup size (25 MB / 100,000 records).');
       return text;
     } finally {

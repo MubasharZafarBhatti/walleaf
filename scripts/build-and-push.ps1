@@ -5,21 +5,26 @@
 #
 # Default: the shareable production app "Walleaf" (com.mubashar.expensetracker), 32-bit + 64-bit ARM
 # so Android 7+ budget phones can install it, saved on the phone as Downloads\Walleaf.apk.
+#   -BuildOnly   save a versioned APK in release without connecting to a phone
 #   -Dev          build the side-by-side test app "Walleaf Dev" instead (Downloads\WalleafDev.apk)
 #   -Bundle       build the Play Store bundle (.aab) instead of an APK; it is not pushed to the phone
 #   -Prebuild     force `expo prebuild` (it already runs by itself when switching between production and -Dev)
 #   -StopDaemons  only if a build misbehaves (forces a fresh Gradle daemon, ~20 s slower)
 # Release builds are signed with your own key once scripts\create-release-key.ps1 has been run;
 # until then they use the debug key (fine for testing, not accepted by the Play Store).
-param([switch]$Dev, [switch]$Bundle, [switch]$Prebuild, [switch]$StopDaemons)
+param([switch]$BuildOnly, [switch]$Dev, [switch]$Bundle, [switch]$Prebuild, [switch]$StopDaemons)
 
 $root = Split-Path -Parent $PSScriptRoot
-$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+if (!$env:ANDROID_HOME) {
+  $env:ANDROID_HOME = if (Test-Path "$env:USERPROFILE\Android\Sdk") { "$env:USERPROFILE\Android\Sdk" } else { "$env:LOCALAPPDATA\Android\Sdk" }
+}
+$adb = "$env:ANDROID_HOME\platform-tools\adb.exe"
 $variant = if ($Dev) { "development" } else { "production" }
 $appId = if ($Dev) { "com.mubashar.expensetracker.dev" } else { "com.mubashar.expensetracker" }
 $phoneFile = if ($Dev) { "/sdcard/Download/WalleafDev.apk" } else { "/sdcard/Download/Walleaf.apk" }
 
 function Notify([string]$title, [string]$text, [bool]$ok) {
+  if ($BuildOnly) { Write-Host $text; return }
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
   $n = New-Object System.Windows.Forms.NotifyIcon
   $n.Icon = if ($ok) { [System.Drawing.SystemIcons]::Information } else { [System.Drawing.SystemIcons]::Error }
@@ -34,17 +39,23 @@ Set-Location $root
 $env:EXPO_PUBLIC_BUILD_VARIANT = $variant
 $env:NODE_ENV = "production"
 $env:JAVA_HOME = "$env:USERPROFILE\.gradle\jdks\eclipse_adoptium-17-amd64-windows.2"
-$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 $env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
 
 # The android folder is generated for one identity at a time; regenerate it when switching.
 $gradleFile = "$root\android\app\build.gradle"
 $currentId = if (Test-Path $gradleFile) { (Select-String -Path $gradleFile -Pattern "applicationId '([^']+)'").Matches.Groups[1].Value } else { "" }
-if ($Prebuild -or $currentId -ne $appId) {
+if ($Prebuild -or $currentId -ne $appId -or !(Test-Path "$root\android\app\src\main\res\xml\week_info.xml")) {
   Write-Host "Preparing the $variant app ($appId)..." -ForegroundColor Cyan
   & npx expo prebuild --platform android --no-install
   if ($LASTEXITCODE -ne 0) { Notify "Walleaf" "Prebuild FAILED. See the PowerShell window." $false; exit 1 }
 }
+
+$config = (Get-Content -Raw app.json | ConvertFrom-Json).expo
+$version = $config.version
+if ($version -ne (Get-Content -Raw package.json | ConvertFrom-Json).version) { throw "Update package.json to match app.json" }
+$native = [System.IO.File]::ReadAllText($gradleFile)
+$updated = $native -replace 'versionCode \d+', "versionCode $($config.android.versionCode)" -replace 'versionName "[^"]+"', "versionName `"$version`""
+if ($native -ne $updated) { [System.IO.File]::WriteAllText($gradleFile, $updated) }
 
 $gradleProps = Join-Path $env:USERPROFILE ".gradle\gradle.properties"
 if (-not ((Test-Path $gradleProps) -and (Select-String -Path $gradleProps -Pattern "^EXPENSE_TRACKER_UPLOAD_STORE_FILE=" -Quiet))) {
@@ -65,6 +76,13 @@ if ($Bundle) {
 }
 
 $apk = "$root\android\app\build\outputs\apk\release\app-release.apk"
+if ($BuildOnly) {
+  $name = if ($Dev) { "WalleafDev" } else { "Walleaf" }
+  $null = New-Item -ItemType Directory -Path "$root\release" -Force
+  Copy-Item -LiteralPath $apk -Destination "$root\release\$name-$version.apk" -ErrorAction Stop
+  Get-FileHash -LiteralPath "$root\release\$name-$version.apk"
+  exit 0
+}
 # Wireless port changes, so pick whichever phone is connected right now; prefer the USB cable (much faster).
 # Emulators (emulator-5554, ...) are never the target; this pushes the ARM phone build.
 $lines = @(& $adb devices | Select-String "\tdevice$" | Where-Object { $_.Line -notmatch "^emulator-" })

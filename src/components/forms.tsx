@@ -90,33 +90,40 @@ export function Picker({ label, value, setValue, rows, info,autoOpen,onClose }: 
   return <SelectField onClose={onClose} autoOpen={autoOpen} label={label} info={info} selectedId={value} value={rows.find(([id]) => id === value)?.[1] ?? (value ? 'Unavailable selection' : label==='Paid from account'?'Select account':'Select '+label.toLowerCase())} rows={rows} onSelect={setValue} />;
 }
 
-export function BackHeader({ title }: { title: string }) {
+export function SaveIssues({ issues }: { issues: string[] }) {
+  if (!issues.length) return null;
+  return <Text accessibilityLiveRegion="polite" style={styles.error}>{issues.join('\n')}</Text>;
+}
+
+export function BackHeader({ title, action }: { title: string; action?: ReactNode }) {
   const navigation = useNavigation();
   return <View style={styles.backHeader}>
     <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => navigation.goBack()} style={styles.backButton}>
       <Ionicons name="chevron-back" size={26} color={colors.primary} />
     </Pressable>
     <Text style={styles.backTitle} maxFontSizeMultiplier={1.3} adjustsFontSizeToFit numberOfLines={2} minimumFontScale={0.75} accessibilityLabel={title}>{title}</Text>
+    {action}
   </View>;
 }
 
-export function FormScreen({ title, children }: { title: string; children: ReactNode }) {
+export function FormScreen({ title, children, headerAction }: { title: string; children: ReactNode; headerAction?: ReactNode }) {
   return <KeyboardAvoidingView enabled={Platform.OS === 'ios'} behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: colors.background }}>
     <Screen><KeyboardSafeScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.formContent}>
-      <BackHeader title={title} />{children}
+      <BackHeader title={title} action={headerAction} />{children}
     </KeyboardSafeScrollView></Screen>
   </KeyboardAvoidingView>;
 }
 
 const styles = themedStyles(() => StyleSheet.create({
+  error: { color: colors.negative, marginVertical: spacing.sm, fontWeight: '600' },
   label: { color: colors.text, marginBottom: spacing.sm, fontWeight: '600' },
   labelWrap: { marginBottom: spacing.sm },
   labelText: { color: colors.text, fontWeight: '600' },
   selectValue: { flexDirection: 'row', alignItems: 'center', columnGap: spacing.md, flexShrink: 1 },
   pickerRowContent: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  selectFieldWrap: { marginBottom: spacing.lg },
+  selectFieldWrap: { marginBottom: spacing.md },
   selectFieldClip: { borderRadius: 12, overflow: 'hidden' },
-  selectField: { minHeight: 56, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: spacing.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  selectField: { minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: spacing.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   selectFieldText: { flexShrink: 1, color: colors.text, fontSize: 16, fontWeight: '500' },
   formContent: { paddingBottom: spacing.xl },
   pickerOverlay: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: '#00000066' },

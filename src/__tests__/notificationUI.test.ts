@@ -1,3 +1,4 @@
+import {OptionsScreen} from '../navigation/SettingsScreens';
 import { act, createElement } from 'react';
 import { Linking } from 'react-native';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
@@ -120,6 +121,9 @@ test('Settings keeps local Backup actions and no longer shows a "Coming later" C
   await renderSettings();
   expect(JSON.stringify(renderer.toJSON())).not.toContain('Cloud Backup');
   expect(JSON.stringify(renderer.toJSON())).not.toContain('Build:');
+  await act(async()=>renderer.root.findAllByType(ListRow).find(r=>r.props.title==='Backups')!.props.onPress());
+  expect(navigation.navigate).toHaveBeenCalledWith('Options',{page:'Backups'});
+  await act(async()=>renderer.update(createElement(OptionsScreen,{route:{params:{page:'Backups'}}})));
   expect(JSON.stringify(renderer.toJSON())).toContain('Export Backup');
   expect(JSON.stringify(renderer.toJSON())).toContain('Import / Restore Backup');
 });

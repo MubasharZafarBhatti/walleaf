@@ -1,5 +1,9 @@
-import { useState } from 'react';
-import { Text, View, Pressable } from 'react-native';
+import { Reveal } from '../components/Motion';
+import { Segments } from '../components/Segments';
+import {useDirtyForm} from '../hooks/useDirtyForm';
+import { useEffect,useState } from 'react';
+import { AdaptiveText as Text } from '../components/AdaptiveText';
+import { AppState,View, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppData } from '../hooks/useAppData';
 import { useAppDialog } from '../components/dialogs/AppDialogProvider';
@@ -51,19 +55,36 @@ const frequency = [
   ['30', 'Every 30 days'],
 ];
 
+function useJournalClock(log:LogRow[]){
+  const [tick,setTick]=useState(0);
+  useEffect(()=>{
+    const refresh=()=>setTick(t=>t+1);
+    const now=Date.now();
+    const next=log.reduce((min,row)=>row.at>now?Math.min(min,row.at):min,Infinity);
+    if(!Number.isFinite(next))return;
+    const timer=setTimeout(refresh,Math.min(2147483647,next-now+10));
+    const sub=AppState.addEventListener('change',state=>{if(state==='active')refresh();});
+    return ()=>{clearTimeout(timer);sub?.remove();};
+  },[log,tick]);
+  return new Date().getTime();
+}
 export function AlertBell({ open }: { open: () => void }) {
   const { log, read } = useJournal();
+  const now=useJournalClock(log);
   const { settings } = useAppData();
   const { alerts } = usePreferences();
   const unread =
     settings?.notifications_enabled === 'true' &&
     readOptions(alerts).history &&
-    log.some((r) => r.at > read && r.at <= new Date().getTime() && !r.status);
+    log.some((r) => r.at > read && r.at <= now && !r.status);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={unread ? 'Notifications, unread' : 'Notifications'}
-      onPress={open}
+      onPress={() => {
+        if (unread) writeJournal({ read: Date.now() });
+        open();
+      }}
       style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
     >
       <Ionicons allowFontScaling={false} name="notifications-outline" size={21} color={colors.primary} />
@@ -162,6 +183,9 @@ export function AlertOptionsScreen({ navigation, route }: any) {
   const [custom, setCustom] = useState('');
   const [repeat, setRepeat] = useState('7');
   const [legacy, setLegacy] = useState(prefs.reminder === 'yes');
+  const draft=JSON.stringify([cfg,legacy,date,custom,custom?repeat:null]);
+  const [baseline]=useState(draft);
+  const guard=useDirtyForm(draft!==baseline,()=>busy);
   const patch = (change: Partial<AlertOptions>) => set((old) => ({ ...old, ...change }));
   const toggle = (key: keyof AlertOptions, title: string, subtitle?: string) => (
     <ListRow
@@ -228,7 +252,7 @@ export function AlertOptionsScreen({ navigation, route }: any) {
       if (!next.history)
         writeJournal({ cleared: Date.now(), log: journal().log.filter((r) => r.at > Date.now()) });
       const result = await queueAppReminderReconciliation(db);
-      navigation.goBack();
+      guard.leave(()=>navigation.goBack());
       showSuccess(
         result.failed.length
           ? 'Saved. Scheduling needs a retry.'
@@ -262,15 +286,13 @@ export function AlertOptionsScreen({ navigation, route }: any) {
             ['360', '6 hours'],
             ['custom', 'Custom time'],
           ])}
-          {cfg.snooze === 'custom' && pick('snoozeTime', 'Remind again at')}
-          {cfg.snooze === 'evening' && pick('evening', 'Evening time')}
+          <Reveal open={cfg.snooze==='custom'}>{pick('snoozeTime', 'Remind again at')}</Reveal>
+          <Reveal open={cfg.snooze==='evening'}>{pick('evening', 'Evening time')}</Reveal>
           {toggle('quiet', 'Quiet hours')}
-          {cfg.quiet && (
-            <>
+          <Reveal open={cfg.quiet} origin="left">
               {pick('from', 'Start')}
               {pick('until', 'End')}
-            </>
-          )}
+          </Reveal>
           {toggle('combine', 'Group simultaneous reminders')}
           {toggle('history', 'Keep notification history', 'Up to 100 past reminders on this device')}
         </>
@@ -332,13 +354,11 @@ export function AlertOptionsScreen({ navigation, route }: any) {
               setRepeat(cfg.followups[v]?.every ?? '7');
             }}
           />
-          {!!person && (
-            <>
+          <Reveal open={!!person} origin="left">
               <DateField label="Follow-up date" allowFuture allowPast value={custom} onChangeText={setCustom} />
               <Picker label="Repeat for this person" rows={frequency} value={repeat} setValue={setRepeat} />
               <SecondaryButton title="Apply date" onPress={customRule} />
-            </>
-          )}
+          </Reveal>
         </>
       )}
       {page === 'budget' && (
@@ -364,8 +384,7 @@ export function AlertOptionsScreen({ navigation, route }: any) {
             'Upcoming shortfall',
             'Compare each account with unpaid expenses through the next seven days.',
           )}
-          {cfg.low && (
-            <>
+          <Reveal open={cfg.low} origin="left">
               {accounts
                 .filter((a) => cfg.floors[a.id])
                 .map((a) => (
@@ -390,8 +409,7 @@ export function AlertOptionsScreen({ navigation, route }: any) {
                   onChangeText={(v) => patch({ floors: { ...cfg.floors, [chosen]: v } })}
                 />
               )}
-            </>
-          )}
+          </Reveal>
         </>
       )}
       {page === 'expenses' && (
@@ -478,7 +496,7 @@ export function AlertHistory({ navigation }: any) {
   const { alerts } = usePreferences();
   const cfg = readOptions(alerts);
   const [future, choose] = useState(false);
-  const now = new Date().getTime();
+  const now = useJournalClock(log);
   const rows = log
     .filter((row) => (future ? row.at > now : row.at <= now))
     .sort((a, b) => (future ? a.at - b.at : b.at - a.at));
@@ -509,16 +527,20 @@ export function AlertHistory({ navigation }: any) {
       );
   };
   return (
-    <FormScreen title="Reminder history">
-      <Picker
-        label="Show"
-        value={future ? 'future' : 'past'}
-        setValue={(v) => choose(v === 'future')}
-        rows={[
-          ['past', 'Past reminders'],
-          ['future', 'Scheduled'],
-        ]}
-      />
+    <FormScreen title="Notifications" headerAction={
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Notification settings"
+        onPress={() => navigation.navigate('Notifications')}
+        style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Ionicons allowFontScaling={false} name="notifications-outline" size={25} color={colors.primary} />
+        <View style={{ position: 'absolute', bottom: 6, right: 5, borderRadius: 10, padding: 1, backgroundColor: colors.background }}>
+          <Ionicons allowFontScaling={false} name="settings" size={15} color={colors.primary} />
+        </View>
+      </Pressable>
+    }>
+      <Segments options={['Received','Scheduled']} selected={future?'Scheduled':'Received'} onChange={v=>choose(v==='Scheduled')} />
       <Text style={{ color: colors.muted }}>
         Times are scheduled times. Android may delay or suppress delivery.
       </Text>

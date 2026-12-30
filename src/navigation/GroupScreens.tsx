@@ -1,7 +1,9 @@
+import { Reveal } from '../components/Motion';
 import { BalancePreview } from '../features/History';
 import { themedStyles , colors, spacing } from '../theme';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AdaptiveText as Text } from '../components/AdaptiveText';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { Card, EmptyState, ListRow, MoneyText, PrimaryButton, RowIcon, SecondaryButton, SectionHeader, TextField } from '../components/common';
 import { FormScreen, Picker } from '../components/forms';
@@ -412,11 +414,11 @@ export function GroupSettleScreen({ route, navigation }: any) {
     const defaults = Object.fromEntries(targets.filter((t) => t.direction === firstDirection).map((t) => [t.id, minorUnitsToMoney(t.remaining_minor)]));
     const firstAccount = defaultAccountId(accounts, settings) ?? '';
     setAccountId(firstAccount);
-    setInitialValues(JSON.stringify([String(firstDirection), defaults, firstAccount, dateKeyToInputDate(), minorUnitsToMoney(Math.abs(net)), 'NET']));
+    setInitialValues(JSON.stringify([String(firstDirection), defaults, firstAccount, date, minorUnitsToMoney(Math.abs(net)), 'NET']));
     setDirection(String(firstDirection));
     setAmounts(defaults);
     setAmount(minorUnitsToMoney(Math.abs(net)));
-  }, [snapshot, personId, accounts, settings]);
+  }, [snapshot, personId, accounts, settings, date]);
   const position = snapshot?.positions.find((p) => p.personId === personId);
   const targets = snapshot?.targets.filter((t) => t.person_id === personId && t.direction === Number(direction) && t.remaining_minor > 0) ?? [];
   const selectedAmounts = targets.filter((target) => amounts[target.id]?.trim()).map((target) => ({ amount: moneyToMinorUnits(amounts[target.id]), cap: target.remaining_minor }));
@@ -479,15 +481,15 @@ export function GroupSettleScreen({ route, navigation }: any) {
       <BalancePreview accountId={accountId} change={(position?.balanceMinor ?? 0) < 0 ? -cash : cash} />
       {netError ? <Text accessibilityRole="alert" style={{ color: colors.negative }}>{netError}</Text> : null}
     </> : null}
-    <SecondaryButton title={customize ? 'Hide settlement details' : 'Customize settlement'} onPress={() => setCustomize((value) => !value)} />
+    <SecondaryButton expanded={customize} title={customize ? 'Hide settlement details' : 'Customize settlement'} onPress={() => setCustomize((value) => !value)} />
     {method === 'BILLS' ? <Text style={styles.muted}>Selected bills: {fmt(selectedAmounts.reduce((sum, row) => sum + (Number.isSafeInteger(row.amount) ? row.amount : 0), 0))}. No offset is recorded in this mode.</Text> : null}
-    {customize ? <Card>
+    <Reveal open={customize}><Card>
       <Picker label="Settlement method" value={method} setValue={setMethod} rows={[['NET', 'Net settlement — explicit offset'], ['BILLS', 'Choose bills in one direction — no offset']]} />
       {method === 'BILLS' ? <>
         <Picker label="Payment direction" info="Edit bill amounts or leave a bill blank. Opposite obligations stay open; no offset is recorded in this mode." value={direction} setValue={(value: string) => { setDirection(value); setAmounts(Object.fromEntries(snapshot.targets.filter((t) => t.person_id === personId && t.direction === Number(value) && t.remaining_minor > 0).map((t) => [t.id, minorUnitsToMoney(t.remaining_minor)]))); }} rows={[["1", 'They pay you'], ['-1', 'You pay them']]} />
         {targets.map((t) => <TextField key={t.id} label={`${t.expense_title} | ${displayFullDate(t.occurred_on)} | Remaining ${fmt(t.remaining_minor)}`} keyboardType="decimal-pad" value={amounts[t.id] ?? ''} onChangeText={(text) => setAmounts({ ...amounts, [t.id]: text })} />)}
-      </> : <>{netPlan?.offsets.map((offset) => <Text key={`${offset.sourceEntryId}:${offset.targetEntryId}`}>Offset {fmt(offset.amountMinor)}: {snapshot.targets.find((target) => target.id === offset.sourceEntryId)?.expense_title} against {snapshot.targets.find((target) => target.id === offset.targetEntryId)?.expense_title}</Text>)}{netPlan?.targets.map((target) => <Text key={target.targetEntryId}>Payment {fmt(target.amountMinor)}: {snapshot.targets.find((row) => row.id === target.targetEntryId)?.expense_title}</Text>)}</>}
-    </Card> : null}
+      </> : <>{netPlan?.offsets.map((offset) => <Text key={`${offset.sourceEntryId}:${offset.targetEntryId}`} style={{ color: colors.text }}>Offset {fmt(offset.amountMinor)}: {snapshot.targets.find((target) => target.id === offset.sourceEntryId)?.expense_title} against {snapshot.targets.find((target) => target.id === offset.targetEntryId)?.expense_title}</Text>)}{netPlan?.targets.map((target) => <Text key={target.targetEntryId} style={{ color: colors.text }}>Payment {fmt(target.amountMinor)}: {snapshot.targets.find((row) => row.id === target.targetEntryId)?.expense_title}</Text>)}</>}
+    </Card></Reveal>
     {(method === 'NET' ? moneyToMinorUnits(amount) : selectedAmounts.reduce((sum, row) => sum + row.amount, 0)) > 0 ? <Picker label={method === 'NET' && (position?.balanceMinor ?? 0) < 0 || method === 'BILLS' && direction === '-1' ? 'Account sending payment' : 'Account receiving payment'} value={accountId} setValue={setAccountId} rows={accounts.map((a) => [a.id, accountLabel(a)])} /> : null}
     <TextField label="Date" placeholder="DD-MM-YYYY" value={date} onChangeText={setDate} />
     <TextField label="Note" placeholder="Optional" value={note} onChangeText={setNote} />

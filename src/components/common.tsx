@@ -1,8 +1,8 @@
-import { AdaptiveText as Text, useDisplayScale } from './AdaptiveText';
+import { maskAmounts, AdaptiveText as Text, useDisplayScale } from './AdaptiveText';
 import { themedStyles , colors, elevation, radius, spacing, tones, typography } from '../theme';
 import { MotionView, useTravel } from "./Motion";
 import { Animated } from "react-native";
-import { motionAllowed } from '../features/device';
+import { motionAllowed, useAmountsHidden } from '../features/device';
 import { Ionicons } from '@expo/vector-icons';
 import { createContext, forwardRef, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -199,26 +199,28 @@ export function PrimaryButton({
   saving?: boolean;
   compact?: boolean;
 }) {
+  const hidden=useAmountsHidden();
   // Android draws the press ripple on the view's rectangle; only a rounded
   // parent with overflow hidden keeps it inside the rounded corners.
   return (
     <View style={styles.buttonClip}>
       <PressableScale
         accessibilityRole="button"
-        accessibilityLabel={saving ? 'Saving...' : title}
+        accessibilityLabel={saving ? 'Saving...' : hidden ? maskAmounts(title) : title}
         accessibilityState={{ disabled: !!disabled || saving, busy: saving }}
         onPress={onPress}
         disabled={disabled || saving}
         android_ripple={{ color: colors.secondary }}
-        style={({ pressed }) => [styles.primaryButton, compact && { paddingHorizontal: spacing.sm }, (disabled || saving) && styles.disabled, pressed && { opacity: 0.8 }]}
+        style={({ pressed }) => [styles.primaryButton, compact && { paddingHorizontal: spacing.sm }, (disabled || saving) && styles.disabledButton, pressed && { opacity: 0.8 }]}
       >
-        <Text style={styles.primaryButtonText}>{saving ? 'Saving...' : title}</Text>
+        <Text style={[styles.primaryButtonText, (disabled || saving) && styles.disabledLabel]}>{saving ? 'Saving...' : title}</Text>
       </PressableScale>
     </View>
   );
 }
 
 export function SecondaryButton({
+  expanded,
   destructive=false,
   title,
   onPress,
@@ -233,25 +235,27 @@ export function SecondaryButton({
   compact?: boolean;
   icon?: IconName;
   accessibilityLabel?: string;
+  expanded?:boolean;
   destructive?:boolean;
 }) {
+  const hidden=useAmountsHidden();
   return (
     <View style={styles.buttonClip}>
       <PressableScale
         accessibilityRole="button"
-        accessibilityLabel={accessibilityLabel ?? title}
-        accessibilityState={{ disabled }}
+        accessibilityLabel={hidden?maskAmounts(accessibilityLabel ?? title):accessibilityLabel ?? title}
+        accessibilityState={{ disabled,expanded }}
         disabled={disabled}
         onPress={onPress}
         android_ripple={{ color: tones.pressed }}
-        style={({ pressed }) => [styles.secondaryButton, compact && { paddingHorizontal: icon ? spacing.md : spacing.sm }, disabled && styles.disabled, pressed && { backgroundColor: tones.pressed }]}
+        style={({ pressed }) => [styles.secondaryButton, expanded && styles.expandedControl, compact && { paddingHorizontal: icon ? spacing.md : spacing.sm }, disabled && styles.disabledButton, pressed && { backgroundColor: tones.pressed }]}
       >
         {icon ? (
           <View style={styles.secondaryButtonRow}>
-            <Ionicons name={icon} size={18} color={colors.primary} />
-            <Text numberOfLines={2} style={[styles.secondaryButtonText,{flexShrink:1}]}>{title}</Text>
+            <Ionicons name={icon} size={18} color={disabled ? colors.muted : colors.primary} />
+            <Text numberOfLines={2} style={[styles.secondaryButtonText, disabled && styles.disabledLabel, {flexShrink:1}]}>{title}</Text>
           </View>
-        ) : <Text style={[styles.secondaryButtonText,destructive && {color:colors.negative}]}>{title}</Text>}
+        ) : <Text style={[styles.secondaryButtonText,destructive && {color:colors.negative}, disabled && styles.disabledLabel]}>{title}</Text>}
       </PressableScale>
     </View>
   );
@@ -277,28 +281,15 @@ export const TextField = forwardRef<
     money = keyboardType === 'decimal-pad' || keyboardType === 'numbers-and-punctuation',
     ...nativeProps
   } = props;
+  const hideMoney = useAmountsHidden() && money;
   const [moneySelection, setMoneySelection] = useState<TextInputProps['selection']>();
   const inputRef = useRef<TextInput | null>(null);
   const focusFormField = useContext(FormFocusContext);
   const latestSelection = useRef<{ start: number; end: number } | undefined>(undefined);
   const displayedValue = money && value !== undefined ? formatMoneyInput(value) : value;
   const isDateField = placeholder === 'DD-MM-YYYY';
-  const hasInitializedDate = useRef(false);
 
-  // A required date starts on today; an optional one (optionalDate) stays empty until chosen.
-  useEffect(() => {
-    if (
-      !hasInitializedDate.current &&
-      isDateField &&
-      !optionalDate &&
-      value === '' &&
-      propsOnChangeText
-    ) {
-      hasInitializedDate.current = true;
-      propsOnChangeText(dateKeyToInputDate());
-    }
-  }, [isDateField, optionalDate, value, propsOnChangeText]);
-
+  // Forms own their initial dates. Mounting a calendar must never count as an edit.
   if (isDateField) {
     return (
       <CalendarDateField
@@ -321,6 +312,8 @@ export const TextField = forwardRef<
         ref={(input) => { inputRef.current = input; if (typeof ref === 'function') ref(input); else if (ref) ref.current = input; }}
         placeholderTextColor={colors.muted}
         {...nativeProps}
+        secureTextEntry={hideMoney || nativeProps.secureTextEntry}
+        contextMenuHidden={hideMoney || nativeProps.contextMenuHidden}
         onFocus={(event) => { focusFormField(inputRef.current); props.onFocus?.(event); }}
         onBlur={(event) => { focusFormField(null); props.onBlur?.(event); }}
         placeholder={placeholder}
@@ -683,13 +676,13 @@ export function EmptyState({
 
 /** `over` turns the fill amber, e.g. when spending has gone past its plan. */
 export function ProgressBar({ value, over = false }: { value: number; over?: boolean }) {
-  const scaleX = useTravel(Math.max(0, Math.min(100, value)) / 100);
+  const fraction=useTravel(Math.max(0,Math.min(100,value)),240,false);
   return (
-    <View style={styles.progressTrack}>
+    <View accessibilityRole="progressbar" accessibilityValue={{min:0,max:100,now:Math.min(100,Math.max(0,value))}} style={styles.progressTrack}>
       <Animated.View
         style={[
           styles.progressFill,
-          { width: '100%', transformOrigin: 'left center', transform: [{scaleX}] },
+          {width:fraction.interpolate({inputRange:[0,100],outputRange:['0%','100%']}),borderRadius:radius.pill},
           over ? { backgroundColor: colors.warning } : null,
         ]}
       />
@@ -752,6 +745,7 @@ export function ListRow({
   card = false,
   titleLines = 1,
   checked,
+  expanded,
 }: {
   title: string;
   subtitle?: string;
@@ -769,9 +763,11 @@ export function ListRow({
   /** Lines the title of a card row may wrap to, for sentences such as "Ali owes Sara". */
   titleLines?: number;
   checked?: boolean;
+  expanded?:boolean;
 }) {
   const {width}=useWindowDimensions();
   const fontScale=useDisplayScale();
+  const hidden=useAmountsHidden();
   const isSwitch = checked !== undefined;
   if (isSwitch) right = <ToggleIndicator checked={checked} disabled={!onPress} />;
   const stack=!isSwitch && !!right && (fontScale>1.3 || (card && width/fontScale<330));
@@ -784,12 +780,12 @@ export function ListRow({
         accessibilityHint={onRepeat ? 'Hold to repeat this entry' : undefined}
         accessibilityActions={onRepeat ? [{ name: 'repeat', label: 'Repeat entry' }] : undefined}
         onAccessibilityAction={onRepeat ? e => { if (e.nativeEvent.actionName === 'repeat') onRepeat(); } : undefined}
-        accessibilityLabel={onPress ? title : undefined}
-        accessibilityState={{ disabled: !onPress, checked }}
+        accessibilityLabel={onPress ? (hidden?maskAmounts(title):title) : undefined}
+        accessibilityState={{ disabled: !onPress, checked, expanded }}
         disabled={!onPress}
         android_ripple={{ color: tones.pressed }}
         containerStyle={styles.rowCardOuter}
-        style={[styles.rowCard,stack && {flexWrap:'wrap'}, preview && { minHeight: verticalPadding !== undefined ? 0 : 56 }, verticalPadding !== undefined && { paddingVertical: verticalPadding }]}
+        style={[styles.rowCard,expanded && styles.expandedControl,stack && {flexWrap:'wrap'}, preview && { minHeight: verticalPadding !== undefined ? 0 : 56 }, verticalPadding !== undefined && { paddingVertical: verticalPadding }]}
       >
         {icon ? <RowIcon name={icon} tone={iconTone} color={iconColor} /> : null}
         <View style={styles.rowText}>
@@ -804,10 +800,10 @@ export function ListRow({
     <Pressable
       onPress={onPress}
       accessibilityRole={isSwitch?'switch':onPress ? 'button' : undefined}
-      accessibilityLabel={onPress ? title : undefined}
-      accessibilityState={{ disabled: !onPress, checked }}
+      accessibilityLabel={onPress ? (hidden?maskAmounts(title):title) : undefined}
+      accessibilityState={{ disabled: !onPress, checked, expanded }}
       disabled={!onPress}
-      style={[styles.row, stack && {flexWrap:'wrap'}, preview && { minHeight: 48, paddingVertical: verticalPadding ?? spacing.md }]}
+      style={[styles.row, expanded && styles.expandedControl, stack && {flexWrap:'wrap'}, preview && { minHeight: 48, paddingVertical: verticalPadding ?? spacing.md }]}
     >
       {icon ? <RowIcon name={icon} tone={iconTone} color={iconColor} /> : null}
       <View style={styles.rowText}>
@@ -884,6 +880,7 @@ const styles = themedStyles(() => StyleSheet.create({
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.md,
   },
+  expandedControl:{backgroundColor:tones.primaryContainer,borderColor:colors.primary,borderRadius:radius.md},
   buttonClip: {
     borderRadius: radius.md,
     overflow: 'hidden',
@@ -913,11 +910,11 @@ const styles = themedStyles(() => StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
-  disabled: {
-    opacity: 0.45,
-  },
+  disabledButton: { backgroundColor: tones.primaryContainer, borderColor: colors.border },
+  disabledLabel: { color: colors.muted },
+  disabled: { opacity: 0.7 },
   field: {
-    marginBottom: spacing.lg,
+    marginBottom: spacing.md,
   },
   label: {
     color: colors.text,
@@ -1078,11 +1075,13 @@ const styles = themedStyles(() => StyleSheet.create({
     alignItems: 'center',
   },
   progressTrack: {
-    height: 8,
-    backgroundColor: tones.pressed,
+    height: 10,
+    backgroundColor: colors.surface,
+    borderColor:colors.muted,
+    borderWidth:1,
     borderRadius: radius.pill,
     overflow: 'hidden',
-    marginVertical: spacing.md,
+    marginVertical: spacing.xs,
   },
   progressFill: {
     height: '100%',

@@ -211,6 +211,17 @@ test.each([['EVERY_N_MONTHS', 3, 50000], ['YEARLY', 1, 12500], ['WEEKLY', 1, 650
   expect(mockRepo.markSubscriptionPaid).not.toHaveBeenCalled();
 });
 
+test('an untouched subscription without a cancellation date closes without a discard prompt', async () => {
+  mockSubscription.cancellation_reminder_enabled = 0;
+  mockSubscription.cancellation_reminder_date = '';
+  await render();
+  await act(async () => secondary('Edit')!.props.onPress());
+  expect(field('Cancellation reminder date').props.value).toBe('');
+  expect(primary('Save Changes')!.props.disabled).toBe(true);
+  await act(async () => secondary('Cancel')!.props.onPress());
+  expect(mockDialog.confirm).not.toHaveBeenCalled();
+});
+
 test('dirty editor Cancel keeps draft when Sage discard confirmation is declined', async () => {
   mockDialog.confirm.mockResolvedValue(false); await render();
   await act(async () => secondary('Edit')!.props.onPress());

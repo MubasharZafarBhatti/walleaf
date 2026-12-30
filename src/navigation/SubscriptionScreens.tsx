@@ -1,5 +1,6 @@
+import { Reveal } from '../components/Motion';
 import { useEffect, useState } from 'react';
-import { Text } from 'react-native';
+import { AdaptiveText as Text } from '../components/AdaptiveText';
 import { useIsFocused } from '@react-navigation/native';
 import { Card, EmptyState, ListRow, MoneyText, PrimaryButton, SecondaryButton, SectionHeader, TextField } from '../components/common';
 import { FormScreen, Picker } from '../components/forms';
@@ -147,7 +148,8 @@ export function SubscriptionDetailScreen({ route, navigation }: any) {
       <Text style={{ color: colors.text }}>Trial / cancellation reminder: {sub.cancellation_reminder_enabled && sub.cancellation_reminder_date ? displayFullDate(sub.cancellation_reminder_date) : 'Off'}</Text>
       <LabelWithInfo label="When to mark it paid" info="Mark Paid when the renewal actually happens. Pause and Resume do not move money or create missed payments." textStyle={{ color: colors.muted }} />
     </Card>
-    {editor ? <Card>
+    <Reveal open={!!editor}>
+    {editor && <Card>
       <Text style={{ color: colors.text }}>Changes apply to future tracking. Recorded payments stay unchanged.</Text>
       <TextField label="Name" placeholder="Netflix" value={editor.draft.name} onChangeText={(v) => set('name', v)} />
       <TextField label="Amount" placeholder="1500" value={editor.draft.amount} onChangeText={(v) => set('amount', v)} keyboardType="decimal-pad" />
@@ -159,11 +161,14 @@ export function SubscriptionDetailScreen({ route, navigation }: any) {
       <Picker label="Reminder" value={editor.draft.reminder} setValue={(v) => set('reminder', v)} rows={toggles} />
       <TextField label="Reminder days before" value={editor.draft.days} onChangeText={(v) => set('days', v)} onBlur={reminderWarning.checkSelection} keyboardType="number-pad" />
       <Picker label="Trial / cancellation reminder" value={editor.draft.cancellation} setValue={(v) => set('cancellation', v)} rows={toggles} />
-      <TextField label="Cancellation reminder date" placeholder="DD-MM-YYYY" value={editor.draft.cancellationDate} onChangeText={(v) => set('cancellationDate', v)} allowFuture allowPast={false} />
+      <TextField label="Cancellation reminder date" placeholder="DD-MM-YYYY" optionalDate="No date selected" value={editor.draft.cancellationDate} onChangeText={(v) => set('cancellationDate', v)} allowFuture allowPast={false} />
+      {editor.draft.cancellation === '1' && !editor.draft.cancellationDate && <Text style={{ color: colors.negative }}>Choose a cancellation reminder date.</Text>}
       <TextField label="Note" placeholder="Optional" value={editor.draft.note} onChangeText={(v) => set('note', v)} />
-      <PrimaryButton title="Save Changes" onPress={save} saving={actions.saving} disabled={reminderWarning.busy || !editorChanged || !editor.draft.name.trim() || !validMoneyInput(editor.draft.amount) || !inputDateToDateKey(editor.draft.date) || !accounts.some((item) => item.id === editor.draft.account) || !categories.some((item) => item.id === editor.draft.category && !item.is_archived) || !!validateRecurrenceInterval(editor.draft.frequency, parseRecurrenceInterval(editor.draft.interval)) || !/^\d+$/.test(editor.draft.days) || !!(editor.draft.cancellationDate && !inputDateToDateKey(editor.draft.cancellationDate))} />
+      <PrimaryButton title="Save Changes" onPress={save} saving={actions.saving} disabled={reminderWarning.busy || !editorChanged || !editor.draft.name.trim() || !validMoneyInput(editor.draft.amount) || !inputDateToDateKey(editor.draft.date) || !accounts.some((item) => item.id === editor.draft.account) || !categories.some((item) => item.id === editor.draft.category && !item.is_archived) || !!validateRecurrenceInterval(editor.draft.frequency, parseRecurrenceInterval(editor.draft.interval)) || !/^\d+$/.test(editor.draft.days) || ((editor.draft.cancellation === '1' || !!editor.draft.cancellationDate) && !inputDateToDateKey(editor.draft.cancellationDate))} />
       <SecondaryButton title="Cancel" disabled={actions.saving} onPress={() => dirty.discard(() => setEditor(null))} />
-    </Card> : <>
+    </Card>}
+    </Reveal>
+    {!editor && <>
       {sub.status === 'ACTIVE' && due.status !== 'ENDED' ? <PrimaryButton title="Mark Paid" onPress={paid} saving={actions.saving} /> : null}
       {canTrack ? <SecondaryButton title="Edit" onPress={() => { reminderWarning.reset(); setEditor({ original: sub, draft: draftFor(sub) }); }} disabled={actions.saving} /> : null}
       {sub.status === 'ACTIVE' ? <SecondaryButton title="Pause" onPress={() => status('PAUSED')} disabled={actions.saving} /> : null}

@@ -53,6 +53,7 @@ export function readOptions(value: string): AlertOptions {
 export function options() {
   const p = preferences();
   const settings = readOptions(p.alerts);
+  if (p.masked === 'yes') settings.privacy = true;
   if (p.lock === 'yes') {
     settings.actions = 'secure';
     settings.privacy = true;

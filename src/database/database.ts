@@ -61,6 +61,7 @@ export async function openAppDatabase(): Promise<AppDb> {
   await db.execAsync('PRAGMA foreign_keys = ON;');
   await runMigrations(db);
   await db.execAsync(`
+    CREATE INDEX IF NOT EXISTS idx_manual_deleted ON transactions(deleted_at DESC) WHERE deleted_at IS NOT NULL AND source = 'MANUAL';
     CREATE INDEX IF NOT EXISTS idx_people_history_active ON person_entries(occurred_on DESC, created_at DESC) WHERE deleted_at IS NULL;
     CREATE INDEX IF NOT EXISTS idx_transactions_history_active ON transactions(occurred_on DESC, created_at DESC) WHERE deleted_at IS NULL;
   `);

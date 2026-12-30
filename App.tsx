@@ -42,7 +42,7 @@ export default function App() {
       <SafeAreaProvider>
         <FontScaleProvider><AppDataProvider>
           <MotionView trigger={theme} style={{flex:1}}>
-          <AppDialogProvider key={theme}>
+          <AppDialogProvider>
             <AppNavigator />
             <StatusBar hidden={false} style={darkTheme(theme) ? "light" : "dark"} />
           </AppDialogProvider>

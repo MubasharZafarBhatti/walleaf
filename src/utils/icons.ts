@@ -42,7 +42,8 @@ export const INCOME_ICON: IconName = 'arrow-down-outline';
 export type IconTone = 'neutral' | 'negative' | 'positive';
 
 /** Leading icon for an activity row: people, groups, transfers, adjustments, or the category. */
-export function activityIcon(row: { kind: string; type: string; category_name?: string | null; group_id?: string | null }): { name: IconName; tone: IconTone } {
+export function activityIcon(row: { kind: string; type: string; source?:string; category_name?: string | null; group_id?: string | null }): { name: IconName; tone: IconTone } {
+  if (row.source==='REFUND') return {name:'return-down-back-outline',tone:'positive'};
   if (row.kind === 'person') return { name: 'person-outline', tone: 'neutral' };
   if (row.kind === 'shared') return { name: row.group_id ? 'people-outline' : 'people-circle-outline', tone: 'negative' };
   if (row.type === 'TRANSFER') return { name: 'swap-horizontal-outline', tone: 'neutral' };

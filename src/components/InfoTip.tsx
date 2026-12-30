@@ -64,7 +64,7 @@ export function InfoTip({ text, label }: { text: string; label?: string }) {
 export function LabelWithInfo({ label, info, textStyle }: { label: string; info?: string; textStyle?: object }) {
   return (
     <View style={styles.labelRow}>
-      <Text style={[textStyle,{flexShrink:1}]}>{label}</Text>
+      <Text style={[{ color: colors.text, flexShrink: 1 }, textStyle]}>{label}</Text>
       {info ? <InfoTip text={info} label={label} /> : null}
     </View>
   );

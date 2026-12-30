@@ -1,0 +1,4 @@
+<resources>
+    <string name="week_title">This week</string>
+    <string name="week_description">Weekly spending and daily totals in your main currency</string>
+</resources>

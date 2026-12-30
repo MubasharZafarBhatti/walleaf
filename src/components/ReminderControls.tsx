@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef } from 'react';
-import { Linking, Platform, Text } from 'react-native';
+import { AdaptiveText as Text } from './AdaptiveText';
+import { Linking, Platform } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { useAppData } from '../hooks/useAppData';
 import { useAppDialog } from './dialogs/AppDialogProvider';

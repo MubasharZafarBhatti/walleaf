@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { FlatList, Text, View } from 'react-native';
+import { AdaptiveText as Text } from '../components/AdaptiveText';
+import { FlatList, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { EmptyState, ListRow, MoneyText, Screen, SecondaryButton } from '../components/common';
 import { BackHeader } from '../components/forms';

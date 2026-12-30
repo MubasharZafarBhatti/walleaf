@@ -1,6 +1,7 @@
 import { themedStyles , colors, radius, spacing, tones, typography } from '../theme';
 import { createContext, useContext, type ReactNode } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { AdaptiveText as Text } from './AdaptiveText';
+import { StyleSheet, View } from 'react-native';
 import { useCurrencyInfo } from '../hooks/useCurrencyInfo';
 import type { Account } from '../types/models';
 import { formatMoney, currencySymbol } from '../utils/money';

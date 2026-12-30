@@ -1,5 +1,5 @@
 import { colors } from '../theme';
-import { Text } from 'react-native';
+import { AdaptiveText as Text } from './AdaptiveText';
 import { SharedBillSummary } from './SharedBillSummary';
 import { reopenSharedExpenseInput } from '../services/sharedExpense/SharedExpenseService';
 import { calculateSharedBill, personIdentity } from '../services/split/SharedBillCalculation';

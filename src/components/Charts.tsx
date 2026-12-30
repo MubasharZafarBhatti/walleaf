@@ -1,5 +1,7 @@
+import {useAmountsHidden} from '../features/device';
 import { themedStyles, tones , colors, spacing } from '../theme';
-import { StyleSheet, Text, View } from 'react-native';
+import { AdaptiveText as Text } from './AdaptiveText';
+import { StyleSheet, View } from 'react-native';
 import Svg, { Circle, G } from 'react-native-svg';
 
 /** Sage shades (plus the gold accent) so charts stay close to the app's monochrome look. */
@@ -72,16 +74,17 @@ export function BarChart({ points, highlightKey, height = 150, accessibilityLabe
   height?: number;
   accessibilityLabel?: string;
 }) {
+  const hidden = useAmountsHidden();
   const max = Math.max(0, ...points.map((point) => point.value));
   const barArea = height - 22;
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
+    <View accessible accessibilityRole="image" accessibilityLabel={hidden ? "Spending trend" : accessibilityLabel}>
       <View style={[styles.bars, { height }]}>
         {points.map((point) => {
           const barHeight = max > 0 && point.value > 0 ? Math.max(4, (point.value / max) * barArea) : 0;
           return (
             <View key={point.key} style={styles.barColumn}>
-              <Text numberOfLines={1} style={styles.barValue}>{point.value > 0 ? point.valueLabel : ''}</Text>
+              <Text numberOfLines={1} style={styles.barValue}>{!hidden && point.value > 0 ? point.valueLabel : ''}</Text>
               <View style={[styles.bar, { height: barHeight, backgroundColor: point.key === highlightKey ? colors.primary : colors.secondary }]} />
             </View>
           );

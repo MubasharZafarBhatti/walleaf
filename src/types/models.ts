@@ -3,7 +3,7 @@ export type AccountType = 'CASH' | 'BANK' | 'EWALLET' | 'OTHER';
 export type CategoryType = 'EXPENSE' | 'INCOME';
 export type TransactionType = 'EXPENSE' | 'INCOME' | 'TRANSFER' | 'ADJUSTMENT';
 export type TransactionSource =
-  'MANUAL' | 'AI' | 'SPLIT' | 'PLANNED' | 'SUBSCRIPTION' | 'IMPORT';
+  'MANUAL' | 'REFUND' | 'AI' | 'SPLIT' | 'PLANNED' | 'SUBSCRIPTION' | 'IMPORT';
 export type PersonEntryType =
   'GIVEN' | 'RECEIVED_BACK' | 'BORROWED_FROM' | 'PAID_BACK' | 'ADJUSTMENT';
 export type SubscriptionStatus = 'ACTIVE' | 'PAUSED' | 'CANCELLED' | 'ENDED';

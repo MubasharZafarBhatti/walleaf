@@ -3,7 +3,8 @@ import { DatabaseSync } from 'node:sqlite';
 import * as SQLite from 'expo-sqlite';
 import { act, createElement } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
-import { FlatList, Keyboard, Modal, Text, TextInput } from 'react-native';
+import { FlatList, Keyboard, Modal, StyleSheet, Text, TextInput } from 'react-native';
+import { applyPalette, colors } from '../theme';
 import { openAppDatabase, type AppDb } from '../database/database';
 import * as repo from '../database/repositories/repositories';
 import { SplitScreen } from '../navigation/SplitScreen';
@@ -527,6 +528,44 @@ test('C04 a new bill in a group that has a collector starts with it, even with o
   expect((await repo.listPersonEntries(db)).map(entry => [entry.person_id, entry.amount_minor])).toEqual([[atif, 6000]]);
 });
 
+test('Exact keeps completed amounts and explains every missing field beside Save', async () => {
+  await four();
+  await act(async () => picker('participants').props.onChange(['SELF', `PERSON:${ali}`, `PERSON:${atif}`]));
+  const category = () => renderer!.root.findAllByType(Picker).find(p => p.props.label === 'Category')!;
+  await act(async () => category().props.setValue(undefined));
+  await enter('Total Amount', '1002');
+  await press(radio('Exact'));
+  await enter('Atif amount', '');
+  expect(text()).toContain('Individual subtotal: Rs. 668');
+  expect(text()).toContain('Total allocated: Rs. 668 / Rs. 1,002');
+  expect(text()).toContain('Remaining: Rs. 334');
+  expect(text()).toContain('Enter a valid amount for every participant');
+  await enter('Combined / common cost', '10');
+  expect(text()).toContain('Total allocated: Rs. 678 / Rs. 1,002');
+  expect(text()).toContain('Remaining: Rs. 324');
+  await press(button('Assign Rs. 324 to Atif'));
+  expect(text()).toContain('Total allocated: Rs. 1,002 / Rs. 1,002');
+  expect(text()).toContain('Remaining: Rs. 0');
+  expect(text()).toContain('Choose an expense category.');
+  expect(saveButton().props.disabled).toBe(true);
+  await act(async () => category().props.setValue(food));
+  expect(text()).not.toContain('Choose an expense category.');
+  expect(saveButton().props.disabled).toBe(false);
+});
+
+test.each(['Pine', 'Midnight', 'Amethyst'])('%s uses theme text for payers and settlement routes', async theme => {
+  applyPalette(theme);
+  try {
+    await validCreate();
+    const rows = renderer!.root.findAllByType(Text).filter(node =>
+      ['You — Rs. 100', 'Ali pays You — Rs. 50'].includes([node.props.children].flat().join('')));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(StyleSheet.flatten(row.props.style).color).toBe(colors.text);
+  } finally {
+    applyPalette('Sage');
+  }
+});
+
 test('a blank payer keeps the running total visible without permitting submission',async()=>{
   await four(); await multiple(); await enter('Total Amount','1000'); await enter('You paid','400');
   expect(text()).toContain('Total paid: Rs. 400');
@@ -552,4 +591,13 @@ test('newly added payer resolves to the same saved person as their share',async(
   const shared=(await repo.listSplitGroups(db))[0];
   expect(JSON.parse(shared.split_definition!).payers.map((p:{identity:string})=>p.identity)).toContain('PERSON:'+person.id);
   expect((await repo.listSplitParticipants(db,shared.id)).some(p=>p.person_id===person.id)).toBe(true);
+});
+
+test('new people are added in the participants section above the payer controls',async()=>{
+ await render();
+ const copy=text();
+ expect(copy.indexOf('Who is included?')).toBeGreaterThan(-1);
+ expect(copy.indexOf('New person name')).toBeGreaterThan(copy.indexOf('Who is included?'));
+ expect(copy.indexOf('Paid by')).toBeGreaterThan(copy.indexOf('Add new person'));
+ expect(copy.split('Add new person')).toHaveLength(2);
 });

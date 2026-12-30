@@ -5,7 +5,7 @@ import { openAppDatabase, type AppDb } from '../database/database';
 import * as repo from '../database/repositories/repositories';
 import { calendarDestination, activityDateBounds, activitySubtitle, legacyReadOnlyMessage, listActivity, ordinaryReadOnlyReason, plannedReadOnlyMessage, readSharedEvent, subscriptionReadOnlyMessage } from '../services/activity/ActivityService';
 import { readGroupSnapshot } from '../services/groups/GroupService';
-import { deleteTransaction, updateTransaction } from '../services/finance/TransactionService';
+import { deleteTransaction, updateTransaction, restoreTransaction, recentDeletes } from '../services/finance/TransactionService';
 import { deleteSharedExpense, saveSharedExpensePosting, sharedReadOnlyReason, updateSharedExpense, type SharedExpensePostingInput } from '../services/sharedExpense/SharedExpenseService';
 import { calculateAccountBalance } from '../services/finance/FinanceService';
 import { getMonthlyExpenseTotal } from '../services/budget/BudgetService';
@@ -181,11 +181,11 @@ test('Home limit four returns the newest unified events and never shared child d
   } finally { jest.useRealTimers(); }
 });
 
-test.each(['UPDATE transactions', 'DELETE FROM transactions'])('ordinary %s failure rolls back', async (sql) => {
+test.each(['UPDATE transactions SET id', 'UPDATE transactions SET deleted_at'])('ordinary %s failure rolls back', async (sql) => {
   const tx = await normal();
   const before = snapshot();
   failOn = sql;
-  await expect(sql.startsWith('UPDATE') ? updateTransaction(db, tx.id, tx.updated_at, { ...tx, amount_minor: 2000 }) : deleteTransaction(db, tx.id, tx.updated_at)).rejects.toThrow('Injected');
+  await expect(sql.endsWith('SET id') ? updateTransaction(db, tx.id, tx.updated_at, { ...tx, amount_minor: 2000 }) : deleteTransaction(db, tx.id, tx.updated_at)).rejects.toThrow('Injected');
   expect(snapshot()).toBe(before);
 });
 
@@ -664,4 +664,16 @@ test('calendar resolves the personal share to its shared bill',async()=>{
   const bill=await saveSharedExpensePosting(db,input());
   const [tx]=await repo.listTransactions(db);
   expect(await calendarDestination(db,tx)).toEqual({sourceId:bill.splitGroup.id,kind:'shared'});
+});
+
+test.each(['EXPENSE','INCOME','TRANSFER'] as const)('undo %s restores exact balances only once',async type=>{
+ const row=await normal(type);
+ const before=await balances();
+ await deleteTransaction(db,row.id,row.updated_at);
+ const [gone]=await recentDeletes(db);
+ expect(gone.id).toBe(row.id);
+ await restoreTransaction(db,row.id,gone.deleted_at!);
+ expect(await balances()).toEqual(before);
+ await expect(restoreTransaction(db,row.id,gone.deleted_at!)).rejects.toThrow('no longer');
+ expect(await recentDeletes(db)).toEqual([]);
 });

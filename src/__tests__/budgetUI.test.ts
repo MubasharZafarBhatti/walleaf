@@ -126,6 +126,17 @@ test('total plan prefills by month, preserves a dirty amount during refresh, and
   expect(total().props.value).toBe('60000');
 });
 
+test('category edits stay in the original scope and are cleared before switching months',async()=>{
+  await repo.saveBudget(db,{month_key:'2026-09',category_id:'cat_expense_food',amount_minor:50000});
+  await renderScreen();
+  await act(async()=>renderer!.root.findAllByType(ListRow).find(r=>r.props.title==='Food')!.props.onPress());
+  expect(renderer!.root.findByType(Picker).props.rows).toHaveLength(1);
+  await act(async()=>navButton('Next month').props.onPress());
+  expect(renderer!.root.findByType(Picker).props.value).toBe('');
+  expect(renderer!.root.findAllByType(SecondaryButton).some(b=>b.props.title==='Remove Category Budget')).toBe(false);
+  expect((await repo.listBudgets(db,'2026-09'))[0].amount_minor).toBe(50000);
+});
+
 test('category budget form creates, edits, and safely removes a budget', async () => {
   await renderScreen();
   const picker = renderer!.root.findByType(Picker);

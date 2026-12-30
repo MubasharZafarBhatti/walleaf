@@ -1,3 +1,4 @@
+import {percentage} from '../../utils/progress';
 import type { PersonEntry, Transaction } from '../../types/models';
 import { addMonthsNoDrift, monthKey } from '../../utils/date';
 
@@ -91,7 +92,7 @@ export function getBudgetUsagePercentage(
   spentMinor: number,
 ): number {
   if (budgetMinor <= 0) return 0;
-  return Math.min(999, Math.round((spentMinor / budgetMinor) * 100));
+  return percentage(spentMinor,budgetMinor);
 }
 
 export function peopleEntriesExcludedFromBudget(

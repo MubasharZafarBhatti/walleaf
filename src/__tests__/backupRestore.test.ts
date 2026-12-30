@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import appConfig from '../../app.json';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -200,21 +201,18 @@ test('F modern custom/common bill plus confirmed offset/payment and archived Gro
   expect(before.invalidHistory).toBe(false); expect(before.offsets).toHaveLength(1);
 });
 
-test.each([8, 9, 10, 11, 12] as const)('F schema-%i legacy shared history imports unchanged, safely reopens, edits and deletes only its own event', async schemaVersion => {
+test('Current shared history imports unchanged, safely reopens, edits and deletes only its own event', async () => {
   const personId = await repo.savePerson(db, 'F legacy source');
   const groupId = await saveGroupDetails(db, { name: 'F legacy group', personIds: [personId] });
   const plan = await saveSharedExpensePosting(db, { title: 'F original legacy', totalAmountMinor: 12000, categoryId: 'cat_expense_food', accountId: 'account_cash_default', occurredOn: '2026-09-01', groupId, payerIsSelf: true,
     shares: [{ name: 'You', isSelf: true, shareMinor: 3000 }, { name: 'F legacy source', personId, isSelf: false, shareMinor: 9000 }], editor: { method: 'Percentage', values: ['25', '75'] } });
-  const original = await readSharedEvent(db, plan.splitGroup.id); const backup = JSON.parse(await service.export()) as Backup; backup.schemaVersion = schemaVersion;
-  stripScheduleProvenanceForFixture(backup);
-  if (schemaVersion < 12) for (const row of [...backup.data.transactions, ...backup.data.person_entries]) delete row.cash_effect_minor;
-  if (schemaVersion < 10) for (const row of backup.data.split_groups) delete row.split_definition;
+  const original = await readSharedEvent(db, plan.splitGroup.id); const backup = JSON.parse(await service.export()) as Backup;
   await service.preview(JSON.stringify(backup)); await service.restore(JSON.stringify(backup), async () => {});
   const imported = await readSharedEvent(db, plan.splitGroup.id);
-  expect(imported).toEqual({ ...original, split: { ...original.split, split_definition: schemaVersion < 10 ? null : original.split.split_definition } });
+  expect(imported).toEqual(original);
   const input = reopenSharedExpenseInput(imported);
   expect(input.payers).toBeUndefined(); expect(input.customUserSettlement).toBeUndefined(); expect(input.editor?.commonCostMinor ?? 0).toBe(0);
-  expect(input.editor?.method ?? 'Exact').toBe(schemaVersion < 10 ? 'Exact' : 'Percentage');
+  expect(input.editor?.method ?? 'Exact').toBe('Percentage');
   const unrelated = (await repo.listPersonEntries(db)).filter(row => row.split_group_id !== imported.split.id);
   await updateSharedExpense(db, imported.split.id, imported.split.updated_at, { ...input, title: 'F legitimate edit' });
   const edited = await readSharedEvent(db, imported.split.id);
@@ -274,17 +272,11 @@ test('migration 12 preserves exact legacy rows, null cash semantics, views and r
   await openAppDatabase(); expect(await db.getAllAsync('SELECT version FROM schema_migrations WHERE version = 12')).toEqual([{ version: 12 }]);
 });
 
-test('schema-11 backup normalizes only missing cash fields and preserves all historical accounting', async () => {
-  const current = JSON.parse(await service.export()) as Backup; const rows = await snapshotRows();
-  current.schemaVersion = 11;
-  stripScheduleProvenanceForFixture(current);
-  for (const row of [...current.data.transactions, ...current.data.person_entries]) delete row.cash_effect_minor;
-  await service.restore(JSON.stringify(current), async () => {});
-  const restored = await snapshotRows();
-  const settingsIndex = BACKUP_TABLES.indexOf('app_settings');
-  expect(restored[settingsIndex]).toContainEqual({ key: 'local_backup_restored', value: 'true' });
-  restored[settingsIndex] = restored[settingsIndex].filter(row => (row as { key?: string }).key !== 'local_backup_restored');
-  expect(restored).toEqual(rows);
+test('Backup format 1 is rejected before writing, including files with current schema', async () => {
+  const rows = await snapshotRows();
+  const legacy = JSON.stringify({...JSON.parse(await service.export()),backupVersion:1});
+  await expect(service.restore(legacy, async () => {})).rejects.toThrow(/unsupported backup format/);
+  expect(await snapshotRows()).toEqual(rows);
 });
 
 test.each([[0, undefined], [7000, undefined], [7000, 6900]] as const)('confirmed offset plus %i cleared with cash override %s survives archive/backup/restore', async (cashMinor, settlementCashMinor) => {
@@ -320,13 +312,12 @@ async function snapshotRows() {
   }));
 }
 
-test('schema-10 backup remains compatible; migration 11 upgrades exact rows and rolls back its views/guards on failure', async () => {
+test('schema-10 backup rejected; migration 11 upgrades exact rows and rolls back its views/guards on failure', async () => {
   const legacy = JSON.parse(await service.export()) as Backup;
   legacy.schemaVersion = 10;
   stripScheduleProvenanceForFixture(legacy);
   for (const row of [...legacy.data.transactions, ...legacy.data.person_entries]) delete row.cash_effect_minor;
-  await service.preview(JSON.stringify(legacy));
-  await service.restore(JSON.stringify(legacy), async () => {});
+  await expect(service.preview(JSON.stringify(legacy))).rejects.toThrow(/incompatible/);
   const rows = await snapshotRows();
   await removeMigration11ForFixture(db);
   const before = await snapshot();
@@ -477,13 +468,13 @@ test('opening a populated 1.4 database and reading history leaves schema, rows a
   expect(JSON.parse(await service.export()).data.person_entries).toEqual(previous.data.person_entries);
 });
 
-test('v1.3 backups preserve People amounts without a cash override', async () => {
+test('Refusing a v1.3 backup preserves current People amounts', async () => {
   const current = JSON.parse(await service.export()) as Backup;
   const legacy = JSON.parse(JSON.stringify(current)) as Backup;
   legacy.schemaVersion = 14;
   legacy.appVersion = '1.3.0';
   for (const entry of legacy.data.person_entries) delete entry.settlement_cash_minor;
-  await service.restore(JSON.stringify(legacy), async () => {});
+  await expect(service.restore(JSON.stringify(legacy), async () => {})).rejects.toThrow(/incompatible/);
   expect(JSON.parse(await service.export()).data.person_entries).toEqual(current.data.person_entries);
 });
 
@@ -492,7 +483,8 @@ test('versioned deterministic JSON export includes every domain table and change
   const text = await service.export();
   expect(await service.export()).toBe(text);
   const backup: Backup = JSON.parse(text);
-  expect(backup.backupVersion).toBe(1);
+  expect(backup.backupVersion).toBe(2);
+  expect(backup.appVersion).toBe(appConfig.expo.version);
   expect(backup.schemaVersion).toBe(15);
   expect(Object.keys(backup.data)).toEqual([...BACKUP_TABLES]);
   expect(backup.data.entry_allocations[0].amount_minor).toBe(25);
@@ -536,19 +528,12 @@ test('backup restoration reconciles new native reminders from restored actual da
   const before = await snapshotRows(); await queueAppReminderReconciliation(db, native.boundary); expect(await snapshotRows()).toEqual(before);
 });
 
-test.each([8, 9])('Backup Format 1 restores schema-%s with unknown legacy split intent', async (schemaVersion) => {
-  const current = JSON.parse(await service.export()) as Backup;
-  for (const row of current.data.split_groups) delete row.split_definition;
-  stripScheduleProvenanceForFixture(current);
-  for (const row of [...current.data.transactions, ...current.data.person_entries]) delete row.cash_effect_minor;
-  const schema8 = JSON.stringify({ ...current, schemaVersion });
-  expect((await service.preview(schema8)).compatibility).toBe('Compatible with this app');
-  await repo.savePerson(db, 'Removed by compatible restore');
-  await service.restore(schema8, async () => {});
-  expect((await repo.listAllPeople(db)).some((person) => person.name === 'Removed by compatible restore')).toBe(false);
-  const restored = JSON.parse(await service.export()) as Backup;
-  expect(restored.schemaVersion).toBe(15);
-  expect(restored.data.split_groups.every((row) => row.split_definition === null)).toBe(true);
+test.each([8,9,10,11,12,13,14])('Reject old schema %i before replacing records', async schemaVersion => {
+  const rows = await snapshotRows();
+  const old = JSON.stringify({...JSON.parse(await service.export()), schemaVersion});
+  await expect(service.preview(old)).rejects.toThrow(/incompatible/);
+  await expect(service.restore(old, async()=>{})).rejects.toThrow(/incompatible/);
+  expect(await snapshotRows()).toEqual(rows);
 });
 
 test('validated preview is read-only and counts all records', async () => {
@@ -642,7 +627,7 @@ test('restored exclusion and subscription posting guards still reject ordinary i
 });
 
 test.each([
-  ['unsupported version', (b: Backup) => { (b as unknown as { backupVersion: number }).backupVersion = 2; }],
+  ['unsupported version', (b: Backup) => { (b as unknown as { backupVersion: number }).backupVersion = 3; }],
   ['missing table', (b: Backup) => { delete (b.data as Partial<Backup['data']>).accounts; }],
   ['missing field', (b: Backup) => { delete b.data.accounts[0].name; }],
   ['duplicate ID', (b: Backup) => { b.data.accounts.push({ ...b.data.accounts[0] }); }],

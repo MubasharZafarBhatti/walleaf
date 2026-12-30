@@ -1,10 +1,11 @@
+import { Reveal } from '../components/Motion';
+import {SaveIssues, FormScreen, Picker } from '../components/forms';
 import { AdaptiveText as Text } from '../components/AdaptiveText';
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { Card, EmptyState, ListRow, MoneyText, PrimaryButton, SecondaryButton, TextField } from '../components/common';
 import { useAppDialog } from '../components/dialogs/AppDialogProvider';
-import { FormScreen, Picker } from '../components/forms';
 import { CurrencyProvider } from '../components/CurrencyView';
 import { currencyRows } from '../utils/currency';
 import { useAppData } from '../hooks/useAppData';
@@ -54,8 +55,8 @@ export function ArchivedAccountsPanel({ navigation }: any) {
   }, [db, focused, accounts, transactions, entries, retry]);
   return <>
     {error ? <SecondaryButton title="Retry archived accounts" onPress={() => setRetry((value) => value + 1)} /> : null}
-    {rows.length > 0 ? <SecondaryButton title={open ? 'Hide archived accounts' : 'Show archived accounts'} onPress={() => setOpen((value) => !value)} /> : null}
-    {open ? rows.map((account) => <ListRow key={account.id} card icon={accountIcon(account.type)} title={account.name} subtitle={`${formatAccountType(account.type)} · Archived`} onPress={() => navigation.navigate('AccountDetail', { accountId: account.id })} />) : null}
+    {rows.length > 0 ? <SecondaryButton expanded={open} title={open ? 'Hide archived accounts' : 'Show archived accounts'} onPress={() => setOpen((value) => !value)} /> : null}
+    <Reveal open={open}>{rows.map((account) => <ListRow key={account.id} card icon={accountIcon(account.type)} title={account.name} subtitle={`${formatAccountType(account.type)} · Archived`} onPress={() => navigation.navigate('AccountDetail', { accountId: account.id })} />)}</Reveal>
   </>;
 }
 
@@ -85,9 +86,11 @@ export function AccountDetailScreen({ navigation, route }: any) {
     </Card>
     {!account.is_archived ? <>
       <PrimaryButton title="Move Money" disabled={form.saving || accounts.length < 2} onPress={() => navigation.navigate('TransactionForm', { type: 'TRANSFER', accountId })} />
+      <SecondaryButton title="Reconcile balance" disabled={form.saving} onPress={()=>navigation.navigate('AccountAdjust',{accountId})}/>
       <SecondaryButton title="Edit Account" disabled={form.saving} onPress={() => navigation.navigate('AccountEdit', { accountId })} />
       {accounts.length < 2 ? <Text style={{ color: colors.muted }}>Add another account before moving money.</Text> : null}
     </> : <Card><Text style={{ color: colors.muted }}>This archived account remains available for historical records.</Text><PrimaryButton title="Restore Account" onPress={restore} saving={form.saving} /></Card>}
+    <CorrectionHistory accountId={accountId} navigation={navigation}/>
     <Text style={{ marginTop: spacing.lg, marginBottom: spacing.sm, color: colors.text, fontWeight: '700' }}>Recent activity</Text>
     {activity.length ? activity.map((item) => {
       const effect = accountActivityEffect(item, accountId);
@@ -179,7 +182,8 @@ export function AccountEditScreen({ navigation, route }: any) {
       <LabelWithInfo label="Currency" info="This account already has records, so its currency stays the same and its history keeps its meaning. For money in another currency, add a new account." textStyle={{ color: colors.muted }} />
       <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>{currencyRows.find(([code]) => code === snapshot.account.currency)?.[1] ?? snapshot.account.currency}</Text>
     </Card> : <Picker label="Currency" info="Can be changed while the account has no records." value={currency || snapshot.account.currency} setValue={setCurrency} rows={currencyRows} />}
-    <PrimaryButton title="Save" onPress={save} saving={form.saving} disabled={!changed||!name.trim()} />
+    <SaveIssues issues={[!name.trim() && 'Enter an account name.'].filter(Boolean) as string[]}/>
+      <PrimaryButton title="Save" onPress={save} saving={form.saving} disabled={!changed||!name.trim()} />
     <SecondaryButton title="Adjust Balance" disabled={changed||form.saving} onPress={()=>navigation.navigate('AccountAdjust',{accountId})}/>
     <SecondaryButton title="Remove from Accounts" destructive disabled={changed||form.saving} onPress={()=>closeAccount(false)}/>
     {changed && <Text style={{color:colors.muted}}>Save changes before managing this account.</Text>}
@@ -235,7 +239,17 @@ export function AccountAdjustScreen({ navigation, route }: any) {
       <MoneyText amount={adjustmentMinor} type={adjustmentMinor < 0 ? 'negative' : 'positive'} />
     </Card> : null}
     <TextField label="Reason optional" placeholder="Bank reconciliation or cash count correction" value={reason} onChangeText={setReason} />
-    <PrimaryButton title="Confirm Adjustment" onPress={save} saving={form.saving} disabled={!Number.isSafeInteger(adjustmentMinor) || adjustmentMinor === 0} />
+    <SaveIssues issues={[!Number.isSafeInteger(adjustmentMinor) && 'Enter your actual balance.', adjustmentMinor===0 && 'The balances already match.'].filter(Boolean) as string[]}/>
+      <PrimaryButton title="Confirm Adjustment" onPress={save} saving={form.saving} disabled={!Number.isSafeInteger(adjustmentMinor) || adjustmentMinor === 0} />
     </CurrencyProvider>
   </FormScreen>;
+}
+
+function CorrectionHistory({accountId,navigation}:{accountId:string;navigation:any}){
+ const {transactions=[]}=useAppData();
+ const [open,toggle]=useState(false);
+ const corrections=transactions.filter(t=>t.type==='ADJUSTMENT'&&t.account_id===accountId);
+ if(!corrections.length)return null;
+ return <Card><ListRow expanded={open} title="Balance corrections" subtitle={open?'Hide history':'Show history · '+corrections.length} onPress={()=>toggle(!open)}/>
+ <Reveal open={open}>{corrections.map(t=><ListRow key={t.id} title={t.note||'Balance correction'} subtitle={displayListDate(t.occurred_on)} right={<MoneyText type={t.amount_minor<0?'negative':'positive'} amount={t.amount_minor}/>} onPress={()=>navigation.navigate('ActivityDetail',{kind:'transaction',sourceId:t.id})}/>)}</Reveal></Card>
 }

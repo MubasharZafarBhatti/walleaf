@@ -1,5 +1,6 @@
+import { Reveal } from '../components/Motion';
 import { useEffect, useState } from 'react';
-import { Text } from 'react-native';
+import { AdaptiveText as Text } from '../components/AdaptiveText';
 import { useIsFocused } from '@react-navigation/native';
 import {
   Card,
@@ -253,7 +254,7 @@ export function PlannedPaymentDetailScreen({ route, navigation }: any) {
         {reminderAck ? <Text style={{ color: colors.muted }}>{formatReminderAck(reminderAck)}</Text> : null}
       </Card>
 
-      {editing ? (
+      <Reveal open={editing}>
         <Card>
           <TextField label="Name" placeholder="Internet bill" value={name} onChangeText={setName} />
           {typeHasHistory ? (
@@ -277,7 +278,8 @@ export function PlannedPaymentDetailScreen({ route, navigation }: any) {
           <PrimaryButton title="Save Changes" onPress={saveEdit} saving={actions.saving} disabled={reminderWarning.busy || !dirty || !name.trim() || !validMoneyInput(amount) || !inputDateToDateKey(nextDate) || !editCategories.some((item) => item.id === categoryId) || !accounts.some((item) => item.id === accountId) || !!validateRecurrenceInterval(recurrence, parseRecurrenceInterval(interval))} />
           <SecondaryButton title="Cancel" disabled={actions.saving} onPress={() => dirtyForm.discard(() => setEditing(false))} />
         </Card>
-      ) : (
+      </Reveal>
+      {!editing && (
         <>
           {plan.status === 'ACTIVE' ? <PrimaryButton title={plannedRecordActionLabel(plan.type)} onPress={record} saving={actions.saving} /> : null}
           {plan.status === 'ACTIVE' ? <SecondaryButton title="Skip" onPress={skip} disabled={actions.saving} /> : null}

@@ -1,14 +1,17 @@
 import { useMemo } from 'react';
-import { View, Text } from 'react-native';
+import { AdaptiveText as Text } from '../components/AdaptiveText';
+import { View } from 'react-native';
 import { ListRow, SectionHeader } from '../components/common';
 import { useAppData } from '../hooks/useAppData';
 import type { useCurrencyData } from '../hooks/useCurrencyInfo';
 import { getBudgetUsagePercentage, isPersonalSpendingTransaction } from '../services/budget/BudgetService';
-import { calculateGoalProgress, calculateGoalRemaining } from '../services/goals/GoalService';
+import {percentLabel} from '../utils/progress';
+import { calculateGoalRemaining } from '../services/goals/GoalService';
 import { colors } from '../theme';
 import { formatMoney } from '../utils/money';
 import { ExtraPanel } from './HomeTools';
 import { homeSections } from './homeOptions';
+import { WeekCard } from './WeekCard';
 
 type Scope = ReturnType<typeof useCurrencyData>;
 export function categoryLimits({ transactions, budgets }: Pick<Scope, 'transactions' | 'budgets'>, month: string) {
@@ -35,6 +38,7 @@ export function HomeSection({ section, navigation, month, spent, scoped }: {
     !t.deleted_at && t.type === 'INCOME' && t.occurred_on.startsWith(month) ? sum + t.amount_minor : sum, 0) : 0,
     [section, transactions, month]);
   const amount = (value: number) => <Text style={{ color: value < 0 ? colors.negative : colors.text, fontWeight: '700' }}>{fmt(value)}</Text>;
+  if (section === 'week') return <WeekCard scoped={scoped} navigation={navigation} />;
   return <View>
     {!['month','limits','goals'].includes(section) && <ExtraPanel section={section} scoped={scoped} navigation={navigation}/>}
     {['month','limits','goals'].includes(section) && <SectionHeader title={homeSections.find(([id]) => id === section)?.[1] ?? ''} />}
@@ -43,7 +47,7 @@ export function HomeSection({ section, navigation, month, spent, scoped }: {
       const left = calculateGoalRemaining(g.target_amount_minor, saved);
       return <ListRow key={g.id} card icon="flag-outline" title={g.name}
         subtitle={left ? fmt(left) + ' to go' : 'Goal reached'}
-        right={<Text style={{color:colors.primary}}>{calculateGoalProgress(g.target_amount_minor, saved)}%</Text>}
+        right={<Text style={{color:colors.primary}}>{percentLabel(saved,g.target_amount_minor)}</Text>}
         onPress={() => navigation.navigate('GoalDetail', { goalId:g.id })} />;
     }) : <ListRow card title="Create a savings goal" subtitle={'No active goals in ' + currency} onPress={() => navigation.navigate('Goals')} />)}
     {section === 'limits' && (limits.length ? limits.map(item =>

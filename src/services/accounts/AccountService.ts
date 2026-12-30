@@ -260,7 +260,7 @@ export async function restoreAccount(db: AppDb, id: string, expectedUpdatedAt: s
     const account = await readExistingAccount(txn, id);
     if (account.updated_at !== expectedUpdatedAt) throw new Error('Account changed. Reopen it before restoring.');
     if (!account.is_archived) throw new Error('This account is already active.');
-    if (await txn.getFirstAsync('SELECT id FROM accounts WHERE id <> ? AND deleted_at IS NULL AND is_archived = 0 AND lower(trim(name)) = lower(trim(?)) LIMIT 1;', id, account.name)) throw new Error('ACCOUNT_NAME_EXISTS');
+    if (await txn.getFirstAsync('SELECT id FROM accounts WHERE id <> ? AND deleted_at IS NULL AND is_archived = 0 AND lower(trim(name)) = lower(trim(?)) AND currency = ? LIMIT 1;', id, account.name, account.currency)) throw new Error('ACCOUNT_NAME_EXISTS');
     await txn.runAsync('UPDATE accounts SET is_archived = 0, updated_at = ?, sync_status = ? WHERE id = ?;', new Date(Math.max(Date.now(), Date.parse(expectedUpdatedAt) + 1)).toISOString(), 'LOCAL', id);
   });
 }

@@ -1,5 +1,7 @@
+import { Reveal } from '../components/Motion';
 import { useMemo, useState } from 'react';
-import { FlatList, Text, View } from 'react-native';
+import { AdaptiveText as Text } from '../components/AdaptiveText';
+import { FlatList, View } from 'react-native';
 import { Card, EmptyState, ListRow, MoneyText, Screen, SecondaryButton, SectionHeader } from '../components/common';
 import { CurrencyProvider, CurrencySwitch } from '../components/CurrencyView';
 import { BackHeader, Picker } from '../components/forms';
@@ -13,7 +15,7 @@ import { displayFullDate, displayMonthYear } from '../utils/date';
 
 function Breakdown({ rows }: { rows: Adjustment[] }) {
   const result = adjustmentTotals(rows);
-  if (!result) return <Text accessibilityRole="alert">Total too large. Choose a shorter period.</Text>;
+  if (!result) return <Text accessibilityRole="alert" style={{ color: colors.negative }}>Total too large. Choose a shorter period.</Text>;
   const { totals, net } = result;
   return <Card>
     <ListRow title={net < 0 ? 'Net loss' : net > 0 ? 'Net gain' : 'Net adjustment'}
@@ -92,12 +94,12 @@ export function AdjustmentHistoryScreen({ navigation, route }: any) {
         keyExtractor={({ entry }) => entry.id}
         ListHeaderComponent={<View>
           <Picker label="Month or year" value={period} setValue={setPeriod} rows={options.periods} />
-          <SecondaryButton title={expanded ? 'Hide filters' : active ? 'Filters (' + active + ')' : 'More filters'} onPress={() => setExpanded(!expanded)} />
-          {expanded ? <>
+          <SecondaryButton expanded={expanded} title={expanded ? 'Hide filters' : active ? 'Filters (' + active + ')' : 'More filters'} onPress={() => setExpanded(!expanded)} />
+          <Reveal open={expanded}>
             <Picker label="Person" value={person} setValue={setPerson} rows={options.people} />
             <Picker label="Account" value={account} setValue={setAccount} rows={options.accounts} />
             <Picker label="Adjustment type" value={kind} setValue={setKind} rows={[['', 'All types'], ...adjustmentLabels.map((label) => [label, label])]} />
-          </> : null}
+          </Reveal>
           {active || period ? <SecondaryButton title="Clear filters" onPress={clear} /> : null}
           {rows.length ? <><Breakdown rows={rows} /><SectionHeader title="Settlements" /></> : null}
         </View>}

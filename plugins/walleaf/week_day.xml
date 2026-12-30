@@ -1,0 +1,13 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/week_column" android:orientation="vertical"
+    android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+    android:gravity="center_horizontal" android:importantForAccessibility="yes">
+    <ImageView android:id="@+id/week_bar"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:layout_marginHorizontal="5dp" android:layout_marginLeft="5dp" android:layout_marginRight="5dp"
+        android:scaleType="fitXY" android:importantForAccessibility="no" />
+    <TextView android:id="@+id/week_label"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginTop="3dp" android:textSize="12dp" android:textColor="#48544A"
+        android:importantForAccessibility="no"/>
+</LinearLayout>

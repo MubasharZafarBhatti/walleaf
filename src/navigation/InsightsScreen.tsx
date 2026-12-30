@@ -1,7 +1,8 @@
 import { MotionView } from "../components/Motion";
 import { AdjustmentSummary } from './AdjustmentHistoryScreen';
 import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { AdaptiveText as Text } from '../components/AdaptiveText';
+import { View } from 'react-native';
 import { BackHeader, Picker } from '../components/forms';
 import { Card, EmptyState, ListRow, MoneyText, Screen, SectionHeader, TextField } from '../components/common';
 import { BarChart, chartOtherColor, chartPalette, compactAmount, DonutChart } from '../components/Charts';
@@ -85,7 +86,7 @@ export function InsightsScreen({ navigation }: any) {
       <MotionView trigger={range} style={{alignSelf:"flex-start", paddingBottom:4, borderBottomWidth:2, borderBottomColor:colors.primary}}><Text style={{ color: colors.muted }}>{`${displayFullDate(report.from)} to ${displayFullDate(report.to)}`}</Text></MotionView>
       <SectionHeader title="Personal financial result" />
       <Card>
-        <ListRow title="Personal spending" subtitle="Expenses plus only your share of shared bills" right={<MoneyText amount={-report.personalSpendingMinor} type="negative" />} />
+        <ListRow title="Personal spending" subtitle="Your expenses and shared bill portions, less refunds" right={<MoneyText amount={-report.personalSpendingMinor} type={report.personalSpendingMinor<0?'positive':'negative'} />} />
         <ListRow title="Genuine income" right={<MoneyText amount={report.incomeMinor} type="positive" />} />
         <ListRow title="Income minus spending" subtitle="This is not account cash change" right={<MoneyText amount={report.personalResultMinor} type={report.personalResultMinor >= 0 ? 'positive' : 'negative'} />} />
       </Card>
@@ -113,9 +114,10 @@ export function InsightsScreen({ navigation }: any) {
         <DonutChart
           segments={donutSegments}
           centerTitle="Spent"
-          centerValue={formatMoney(report.personalSpendingMinor, currency)}
+          centerValue={formatMoney(report.categoryTotalMinor, currency)}
           accessibilityLabel={`Spending by category: ${report.categories.map((category) => `${category.name} ${category.sharePercent}%`).join(', ')}`}
         />
+        {report.categoryTotalMinor>report.personalSpendingMinor&&<Text style={{color:colors.muted}}>The chart shows categories with positive net spending. Other categories returned {formatMoney(report.categoryTotalMinor-report.personalSpendingMinor,currency)} more than you spent.</Text>}
         {/* Legend: each category in its slice colour; tap to see its records. */}
         <View style={{ marginTop: spacing.md }}>
           {report.categories.map((category, index) => <ListRow

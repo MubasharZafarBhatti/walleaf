@@ -1,4 +1,8 @@
 /// <reference types="node" />
+import {recordRefund,refundBalance,undoRefund} from '../services/finance/RefundService';
+import {deleteTransaction} from '../services/finance/TransactionService';
+import {forecast,spendingEstimate} from '../services/finance/Forecast';
+import {percentLabel,barPercent} from '../utils/progress';
 import { DatabaseSync } from 'node:sqlite';
 import * as SQLite from 'expo-sqlite';
 import { openAppDatabase, type AppDb } from '../database/database';
@@ -37,6 +41,51 @@ beforeEach(async () => {
   service = new BackupService({ open: async staging => staging ? adapter(new DatabaseSync(':memory:'), true) : db, now: () => '2026-10-08T12:00:00.000Z' });
 });
 afterEach(() => { jest.restoreAllMocks(); sql.close(); jest.useRealTimers(); });
+
+test('linked refunds reduce spending and restore cash once, including through backup and undo',async()=>{
+  await repo.saveTransaction(db,{type:'EXPENSE',amount_minor:50000,account_id:'account_cash_default',title:'Dinner',category_id:'cat_expense_food',occurred_on:'2026-10-05',source:'MANUAL'});
+  const [purchase]=await repo.listTransactions(db);
+  await recordRefund(db,purchase,50000,20000,'2026-10-07');
+  expect(await balance()).toBe(70000);
+  expect(await report()).toMatchObject({personalSpendingMinor:30000,incomeMinor:0,accountCashChangeMinor:-30000});
+  await expect(recordRefund(db,purchase,50000,20000,'2026-10-07')).rejects.toThrow();
+  await expect(recordRefund(db,purchase,30000,30001,'2026-10-08')).rejects.toThrow();
+  await expect(recordRefund(db,purchase,30000,30000,'2026-10-04')).rejects.toThrow();
+  await expect(deleteTransaction(db,purchase.id,purchase.updated_at)).rejects.toThrow(/refund/);
+  await recordRefund(db,purchase,30000,30000,'2026-10-08');
+  expect(await balance()).toBe(100000);
+  const text=await service.export();
+  await service.preview(text);
+  await service.restore(text,async()=>{});
+  const data=refundBalance(purchase,await repo.listTransactions(db));
+  expect(data.remaining).toBe(0);
+  expect(data.refunds).toHaveLength(2);
+  const refund=data.refunds.find(r=>r.amount_minor===-20000)!;
+  await undoRefund(db,refund);
+  await expect(undoRefund(db,refund)).rejects.toThrow();
+  expect(await balance()).toBe(80000);
+  const bad=JSON.parse(text);
+  bad.data.transactions.find((t:{source:string})=>t.source==='REFUND').amount_minor=-60000;
+  await expect(service.preview(JSON.stringify(bad))).rejects.toThrow(/refund/i);
+});
+
+test('seven days includes every occurrence, respects limits and does not spend expected income',async()=>{
+  const id=await create('expense','DAILY');
+  const plan=(await repo.getPlannedPayment(db,id))!;
+  const income={...plan,type:'INCOME' as const};
+  expect(forecast([plan,income],[],'2026-10-08','2026-10-14')).toEqual({expenses:140000,income:140000,count:14,overdue:0});
+  expect(forecast([{...plan,occurrence_limit:3}],[],'2026-10-09','2026-10-14')).toMatchObject({expenses:40000,overdue:20000});
+  const accounts=await repo.listAccounts(db);
+  const goal={linked_account_id:accounts[0].id,saved_minor:10000} as import('../types/models').Goal;
+  const data={currency:accounts[0].currency,transactions:[],entries:[],goals:[goal,goal],subscriptions:[],plannedPayments:[income,{...plan,occurrence_limit:1}],budgets:[]};
+  const estimate=spendingEstimate(data,accounts,{accounts:[],cycle:'month',anchor:'',reserve:'50'},'2026-10-08');
+  expect(estimate.result.safe).toBe(55000);
+  expect(estimate.linked).toBe(20000);
+  expect(percentLabel(10,15000)).toBe('<1%');
+  expect(percentLabel(14950,15000)).toBe('99%');
+  expect(percentLabel(15050,15000)).toBe('>100%');
+  expect(barPercent(14950,15000)).toBeCloseTo(99.667,2);
+});
 
 type Kind = 'expense' | 'income' | 'subscription';
 async function create(kind: Kind, recurrence: PlannedRecurrenceType = 'MONTHLY', interval = 1, date = '2026-10-08') {
@@ -216,14 +265,14 @@ test('schema 13 backup round-trips Daily/custom anchors, skipped/recorded/delete
   await service.preview(text); await service.restore(text, async () => {}); expect(await service.export()).toBe(text);
   await deleteRecordedPayment(db, await readRecordedPaymentDeletion(db, subTx)); expect(next(await parent('subscription', subscription))).toBe('2026-10-08');
 });
-test.each([8, 9, 10, 11, 12] as const)('schema %i legacy backup preserves history and supplies NULL provenance without historical guessing', async version => {
+test.each([8, 9, 10, 11, 12] as const)('schema %i legacy backup cannot overwrite payment history', async version => {
   const id = await create('expense'); const tx = await record('expense', id); const backup = JSON.parse(await service.export()) as Backup; backup.schemaVersion = version;
   stripScheduleProvenanceForFixture(backup);
   if (version < 12) for (const t of [...backup.data.transactions, ...backup.data.person_entries]) delete t.cash_effect_minor;
   if (version < 10) for (const s of backup.data.split_groups) delete s.split_definition;
-  await service.preview(JSON.stringify(backup)); await service.restore(JSON.stringify(backup), async () => {});
-  expect((await parent('expense', id)).schedule_provenance).toBeNull(); expect((await repo.listTransactions(db))[0].id).toBe(tx);
-  await deleteRecordedPayment(db, await readRecordedPaymentDeletion(db, tx)); expect(next(await parent('expense', id))).toBe('2026-11-08');
+  await expect(service.restore(JSON.stringify(backup),async()=>{})).rejects.toThrow(/incompatible/);
+  expect((await repo.listTransactions(db))[0].id).toBe(tx);
+  expect(await parent('expense',id)).toBeTruthy();
 });
 test('malformed provenance and day intervals fail backup before safety copy/replacement', async () => {
   const id = await create('expense', 'EVERY_N_DAYS', 10); await record('expense', id); const text = await service.export(); const before = await snapshot();

@@ -123,14 +123,19 @@ export async function createCategoryBudget(
   });
 }
 
+type BudgetScope={month:string;currency:string;categoryId:string};
+function checkScope(budget:Budget,scope?:BudgetScope){
+  if(scope && (budget.month_key!==scope.month || budget.currency!==scope.currency || budget.category_id!==scope.categoryId))throw Error('Budget selection changed. Reopen the category.');
+}
 export async function updateCategoryBudget(
   db: AppDb,
-  input: { id: string; expectedUpdatedAt: string; amountMinor: number },
+  input: { id: string; expectedUpdatedAt: string; amountMinor: number; scope?:BudgetScope },
 ): Promise<void> {
   validateAmount(input.amountMinor);
   await db.withExclusiveTransactionAsync(async (txn) => {
     const budget = await txn.getFirstAsync<Budget>('SELECT * FROM budgets WHERE id = ? AND category_id IS NOT NULL AND deleted_at IS NULL;', input.id);
     if (!budget) throw new Error('Category budget is unavailable.');
+    checkScope(budget,input.scope);
     if (budget.updated_at !== input.expectedUpdatedAt) throw new Error('Category budget changed. Reopen it before editing.');
     await txn.runAsync(
       "UPDATE budgets SET amount_minor = ?, ownership = 'USER', updated_at = ?, sync_status = 'LOCAL' WHERE id = ?;",
@@ -139,10 +144,11 @@ export async function updateCategoryBudget(
   });
 }
 
-export async function removeCategoryBudget(db: AppDb, id: string, expectedUpdatedAt: string): Promise<void> {
+export async function removeCategoryBudget(db: AppDb, id: string, expectedUpdatedAt: string,scope?:BudgetScope): Promise<void> {
   await db.withExclusiveTransactionAsync(async (txn) => {
     const budget = await txn.getFirstAsync<Budget>('SELECT * FROM budgets WHERE id = ? AND category_id IS NOT NULL AND deleted_at IS NULL;', id);
     if (!budget) throw new Error('Category budget is unavailable.');
+    checkScope(budget,scope);
     if (budget.updated_at !== expectedUpdatedAt) throw new Error('Category budget changed. Reopen it before removing.');
     const ts = nowIso();
     await txn.runAsync(

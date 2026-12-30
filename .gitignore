@@ -52,3 +52,33 @@ yarn-error.*
 
 # editor settings
 /.vscode/
+
+# Private configuration, signing material and user data
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.pem
+*.key
+*.p12
+*.p8
+*.pfx
+*.mobileprovision
+local.properties
+key.properties
+keystore.properties
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+*firebase-adminsdk*.json
+.npmrc
+*.db
+*.sqlite*
+*.sql
+*.bak
+*.log
+*.rar
+*.zip
+uploads/
+backups/

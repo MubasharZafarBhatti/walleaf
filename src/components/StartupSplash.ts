@@ -21,7 +21,7 @@ export function useHideStartupSplash(done: boolean) {
   }, [done]);
 }
 
-function hideStartupSplash() {
+export function hideStartupSplash() {
   try {
     SplashScreen.hide();
   } catch {

@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
-import { PanResponder, Text, View } from 'react-native';
+import { AdaptiveText as Text } from '../components/AdaptiveText';
+import { PanResponder, View } from 'react-native';
 import { ListRow, MoneyText } from '../components/common';
 import { useAppData } from '../hooks/useAppData';
 import { calculateAccountBalance } from '../services/finance/FinanceService';
