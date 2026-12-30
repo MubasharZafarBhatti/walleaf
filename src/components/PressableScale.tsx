@@ -43,6 +43,11 @@ export function PressableScale({
 
 export function rippleClip({ android_ripple, style }: Pick<PressableProps, 'android_ripple' | 'style'>): ViewStyle | null {
   if (!android_ripple || typeof style === 'function') return null;
-  const borderRadius = StyleSheet.flatten(style)?.borderRadius;
-  return typeof borderRadius === 'number' ? { borderRadius, overflow: 'hidden' } : null;
+  const flat = StyleSheet.flatten(style);
+  if (typeof flat?.borderRadius !== 'number') return null;
+  const clip: ViewStyle = { borderRadius: flat.borderRadius, overflow: 'hidden' };
+  for (const side of ['borderTopLeftRadius','borderTopRightRadius','borderBottomLeftRadius','borderBottomRightRadius'] as const) {
+    if (flat[side] !== undefined) clip[side] = flat[side];
+  }
+  return clip;
 }

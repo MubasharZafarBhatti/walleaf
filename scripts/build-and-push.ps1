@@ -44,7 +44,7 @@ $env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
 # The android folder is generated for one identity at a time; regenerate it when switching.
 $gradleFile = "$root\android\app\build.gradle"
 $currentId = if (Test-Path $gradleFile) { (Select-String -Path $gradleFile -Pattern "applicationId '([^']+)'").Matches.Groups[1].Value } else { "" }
-if ($Prebuild -or $currentId -ne $appId -or !(Test-Path "$root\android\app\src\main\res\xml\week_info.xml")) {
+if ($Prebuild -or $currentId -ne $appId -or !(Test-Path "$root\android\app\src\main\res\drawable\widget_sage.xml")) {
   Write-Host "Preparing the $variant app ($appId)..." -ForegroundColor Cyan
   & npx expo prebuild --platform android --no-install
   if ($LASTEXITCODE -ne 0) { Notify "Walleaf" "Prebuild FAILED. See the PowerShell window." $false; exit 1 }

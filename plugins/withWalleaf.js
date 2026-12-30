@@ -3,6 +3,33 @@ const fs = require('fs');
 const path = require('path');
 const { withDangerousMod } = require('expo/config-plugins');
 
+// Generate rounded backgrounds and strongly referenced resources for RemoteViews
+// from the same palette source as React Native, including for offline updates.
+function installWidgetThemes(root, base, code, packageName) {
+  const palettes = JSON.parse(fs.readFileSync(path.join(root, 'src/theme/swatches.json'), 'utf8'));
+  const shape = fs.readFileSync(path.join(__dirname, 'walleaf/week_background.xml'), 'utf8');
+  const rows = Object.entries(palettes).map(([name, palette]) => {
+    const [, surface, primary, text, muted, border, , secondary] = palette;
+    const resource = 'widget_' + name.toLowerCase();
+    fs.writeFileSync(path.join(base, 'res/drawable', resource + '.xml'), shape.replace('#FDFEFB', surface));
+    const paints = [primary, text, muted, border, secondary].map(hex => '0xff' + hex.slice(1) + '.toInt()');
+    return '    "' + name + '" to WidgetTheme(R.drawable.' + resource + ', ' + paints.join(', ') + ')';
+  });
+  fs.writeFileSync(path.join(code, 'WidgetTheme.kt'), `package ${packageName}
+
+import android.content.Context
+
+data class WidgetTheme(val surface: Int, val primary: Int, val text: Int, val muted: Int, val border: Int, val secondary: Int)
+private val themes = mapOf(
+${rows.join(',\n')}
+)
+fun Context.widgetTheme(): WidgetTheme {
+    val name = getSharedPreferences("walleaf_device", Context.MODE_PRIVATE).getString("theme", "Sage")
+    return themes[name] ?: themes.getValue("Sage")
+}
+`);
+}
+
 function install(root, packageName = 'com.mubashar.expensetracker') {
   const base = path.join(root, 'android/app/src/main');
   const code = path.join(base, 'java', ...packageName.split('.'));
@@ -19,6 +46,7 @@ function install(root, packageName = 'com.mubashar.expensetracker') {
     const source = fs.readFileSync(path.join(__dirname, 'walleaf', name), 'utf8');
     fs.writeFileSync(path.join(folder, name), source.replace(/^package com\.mubashar\.expensetracker\b/, 'package ' + packageName));
   }
+  installWidgetThemes(root, base, code, packageName);
   function insert(file, marker, anchor, replacement) {
     const source = fs.readFileSync(file, 'utf8');
     if (source.includes(marker)) return;

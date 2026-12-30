@@ -302,7 +302,7 @@ const styles = themedStyles(() => StyleSheet.create({
   methodOuter: { flexGrow: 1, borderRadius: radius.md, backgroundColor: colors.background },
   method: { height: 48, justifyContent: 'center', alignItems:'center', paddingHorizontal: 3, borderRadius: radius.md, backgroundColor: tones.primaryContainer },
   selected: { backgroundColor: colors.primary },
-  participantText: { color: colors.text, fontWeight: "700" },
-  methodText: { color: tones.onPrimaryContainer, fontWeight: '700' },
+  participantText: { color: colors.text, fontWeight: '600' },
+  methodText: { color: tones.onPrimaryContainer, fontWeight: '600' },
   selectedText: { color: colors.surface },
 }));

@@ -35,6 +35,7 @@ export function MoreScreen({ navigation }: any) {
       <AppHeader title="More" />
       <ListRow
         card
+        groupPosition="first"
         icon="wallet-outline"
         title="Accounts"
         subtitle="Balances, transfers and reconciliation"
@@ -42,6 +43,7 @@ export function MoreScreen({ navigation }: any) {
       />
       <ListRow
         card
+        groupPosition="middle"
         icon="pie-chart-outline"
         title="Spending Plan"
         subtitle="Monthly and category limits"
@@ -49,6 +51,7 @@ export function MoreScreen({ navigation }: any) {
       />
       <ListRow
         card
+        groupPosition="last"
         icon="stats-chart-outline"
         title="Insights"
         subtitle="Monthly reports, adjustments and exports"
@@ -56,6 +59,7 @@ export function MoreScreen({ navigation }: any) {
       />
       <ListRow
         card
+        groupPosition="first"
         icon="trash-outline"
         title="Recently deleted"
         subtitle="Undo a manual transaction deletion"
@@ -63,6 +67,7 @@ export function MoreScreen({ navigation }: any) {
       />
       <ListRow
         card
+        groupPosition="last"
         icon="settings-outline"
         title="Settings"
         subtitle="Appearance, privacy and backups"

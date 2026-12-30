@@ -149,16 +149,17 @@ export function AccountsScreen({ navigation }: any) {
       {sections.map((section) => (
         <View key={section.code}>
           {sections.length > 1 ? <SectionHeader title={currencyRows.find(([code]) => code === section.code)?.[1] ?? section.code} /> : null}
-          {section.accounts.map((a) => (
+          {section.accounts.map((a, index) => (
             <ListRow
               key={a.id}
               card
+              groupPosition={section.accounts.length === 1 ? 'only' : index === 0 ? 'first' : index === section.accounts.length - 1 ? 'last' : 'middle'}
               icon={accountIcon(a.type)}
               title={a.name}
               subtitle={[a.name.toLowerCase()===formatAccountType(a.type).toLowerCase()?'':formatAccountType(a.type),accounts.length>1&&a.id===defaultId?'Default':''].filter(Boolean).join(' · ')}
               onPress={() => navigation.navigate('AccountDetail', { accountId: a.id })}
               right={
-                <Text style={{ color: colors.text, fontWeight: '700' }}>{formatMoney(calculateAccountBalance(a, transactions, entries), a.currency)}</Text>
+                <Text style={{ color: colors.text, fontWeight: '600' }}>{formatMoney(calculateAccountBalance(a, transactions, entries), a.currency)}</Text>
               }
             />
           ))}

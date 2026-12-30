@@ -129,12 +129,14 @@ test('financial detail retains a left type label and centered wrapping summary/d
   jest.mocked(listActivity).mockResolvedValueOnce([{ ...row, label: 'Expense', source: 'MANUAL', note: 'I forgot, but it was 15k not 10k' }]);
   await detail();
   const card = renderer!.root.findByType(Card);
-  expect(card.findAllByType(Text).find((n) => n.props.children === 'Expense')!.props.style.textAlign).not.toBe('center');
+  expect(StyleSheet.flatten(card.findAllByType(Text).find((n) => n.props.children === 'Expense')!.props.style).textAlign).not.toBe('center');
   expect(card.findByType(MoneyText).props.style.textAlign).toBe('center');
-  expect(card.findAllByType(Text).find((n) => n.props.children === row.title)!.props.style.textAlign).toBe('center');
+  expect(StyleSheet.flatten(card.findAllByType(Text).find((n) => n.props.children === row.title)!.props.style).textAlign).toBe('center');
   const note = card.findAllByType(Text).find((n) => Array.isArray(n.props.children) && n.props.children.includes('I forgot, but it was 15k not 10k'))!;
-  expect(note.props.style.textAlign).toBe('center');
+  expect(StyleSheet.flatten(note.props.style).textAlign).toBe('center');
   expect(note.props.numberOfLines).toBeUndefined();
+  const amount = card.findByType(MoneyText).findByType(Text);
+  expect(StyleSheet.flatten(amount.props.style).fontVariant).toContain('tabular-nums');
 });
 
 test('Activity filters send SQL filter state; custom From/To reuse actual calendar fields', async () => {
@@ -630,6 +632,8 @@ test.each(['DATE','CREATED'])('Transactions shows a single daily heading and ful
   jest.mocked(listActivity).mockResolvedValue([row,{...row,id:'transaction:second'}]);
   await act(async () => { renderer = create(createElement(ActivityListScreen, { navigation: mockNavigation })); });
   expect(text().split(displayFullDate(row.occurred_on))).toHaveLength(2);
+  const positions = renderer!.root.findAllByType(ListRow).map(n => n.props.groupPosition).filter(Boolean);
+  expect(positions).toEqual(['first', 'last']);
   expect(text()).toMatch(/Spent\s+Rs\. 123\.45/);
 });
 

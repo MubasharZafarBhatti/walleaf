@@ -50,6 +50,8 @@ function maskedChildren(children: ReactNode): ReactNode {
   if (Array.isArray(children)) return children.map(maskedChildren);
   return children;
 }
+const figures = StyleSheet.create({ text: { fontVariant: ['tabular-nums'] } });
+
 export function AdaptiveText(original: TextProps) {
   const props = useAmountsHidden()
     ? {
@@ -68,9 +70,11 @@ export function AdaptiveText(original: TextProps) {
     return (
       <Text
         {...props}
-        style={
-          style?.color ? props.style : [{ color: colors.text }, props.style]
-        }
+        style={[
+          figures.text,
+          !style?.color && { color: colors.text },
+          props.style,
+        ]}
       />
     );
   const factor = Math.min(scale, props.maxFontSizeMultiplier || scale);
@@ -81,6 +85,7 @@ export function AdaptiveText(original: TextProps) {
       key={scale}
       allowFontScaling={false}
       style={[
+        figures.text,
         { color: colors.text },
         props.style,
         {

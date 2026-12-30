@@ -91,7 +91,7 @@ export function AccountDetailScreen({ navigation, route }: any) {
       {accounts.length < 2 ? <Text style={{ color: colors.muted }}>Add another account before moving money.</Text> : null}
     </> : <Card><Text style={{ color: colors.muted }}>This archived account remains available for historical records.</Text><PrimaryButton title="Restore Account" onPress={restore} saving={form.saving} /></Card>}
     <CorrectionHistory accountId={accountId} navigation={navigation}/>
-    <Text style={{ marginTop: spacing.lg, marginBottom: spacing.sm, color: colors.text, fontWeight: '700' }}>Recent activity</Text>
+    <Text style={{ marginTop: spacing.lg, marginBottom: spacing.sm, color: colors.text, fontWeight: '600' }}>Recent activity</Text>
     {activity.length ? activity.map((item) => {
       const effect = accountActivityEffect(item, accountId);
       return <ListRow

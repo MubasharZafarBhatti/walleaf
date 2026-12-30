@@ -67,10 +67,10 @@ export function PanelSelector({
 }) {
   const position = useTravel(Math.max(0, panels.indexOf(active)));
   const [width, setWidth] = useState(0);
-  const segment = width / Math.max(1,panels.length);
+  const segment = Math.max(0, width - 8) / Math.max(1,panels.length);
   return (
-    <View onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: 'row', borderRadius: 16, backgroundColor: tones.surfaceContainer }}>
-      <Animated.View pointerEvents="none" style={{position:'absolute', top:0, bottom:0, left:0, borderRadius:16, width:segment, backgroundColor:tones.primaryContainer, transform:[{translateX:Animated.multiply(position,segment)}]}} />
+    <View onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: 'row', padding: 4, borderRadius: 12, backgroundColor: tones.primaryContainer }}>
+      <Animated.View pointerEvents="none" style={{position:'absolute', top:4, bottom:4, left:4, borderRadius:8, width:segment, backgroundColor:colors.surface, transform:[{translateX:Animated.multiply(position,segment)}]}} />
       {panels.map((id) => (
         <Pressable
           key={id}
@@ -82,14 +82,14 @@ export function PanelSelector({
             minHeight: 44,
             alignItems: 'center',
             justifyContent: 'center',
-            borderRadius: 16,
+            borderRadius: 8,
           }}
         >
           <Text
             maxFontSizeMultiplier={1.35}
             numberOfLines={1}
             adjustsFontSizeToFit
-            style={{ color: active === id ? tones.onPrimaryContainer : colors.muted, fontWeight: '600' }}
+            style={{ color: active === id ? colors.primary : colors.text, fontWeight: active === id ? '600' : '500', fontSize: 13 }}
           >
             {shortNames[id]}
           </Text>

@@ -39,6 +39,6 @@ export function SharedBillSummary({ result, totalMinor, payers, participants, me
 
 const styles = themedStyles(() => StyleSheet.create({
   sections: { gap: spacing.xs },
-  heading: { color: colors.text, fontWeight: '700', fontSize: 16, marginTop: spacing.sm },
+  heading: { color: colors.text, fontWeight: '600', fontSize: 16, marginTop: spacing.sm },
   muted: { color: colors.muted },
 }));

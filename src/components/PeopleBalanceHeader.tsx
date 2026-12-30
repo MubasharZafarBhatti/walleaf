@@ -50,7 +50,7 @@ function Amount({
       style={{
         flexShrink: 1,
         fontSize: compact ? 15 : 17,
-        fontWeight: '700',
+        fontWeight: '600',
         color: incoming ? colors.positive : colors.negative,
       }}
     >

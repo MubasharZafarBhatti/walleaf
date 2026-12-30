@@ -12,9 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AdaptiveText as Text } from '../components/AdaptiveText';
 import { useMotion, useThemeName } from '../features/device';
-import { colors, tones } from '../theme';
-import { darkTheme } from '../theme/palettes';
-import { GlassLens } from './GlassLens';
+import { colors } from '../theme';
 
 const icons = {
   Home: 'home',
@@ -23,7 +21,7 @@ const icons = {
   People: 'people',
   More: 'menu',
 } as const;
-const railHeight = 48;
+const railHeight = 56;
 type Touch = {
   left: number;
   top: number;
@@ -45,7 +43,7 @@ function useTabGesture(
   const finger = useRef<Touch | null>(null);
   const destination = useRef(state.index);
 
-  // A long jump can skip pages in Android's pager. Drive every lens and
+  // A long jump can skip pages in Android's pager. Drive the indicator and
   // icon from one continuous coordinate, using the pager only for page swipes.
   const settle = useCallback(
     (index: number, from = destination.current) => {
@@ -164,13 +162,13 @@ export function GlassTabs(props: Props) {
   const { state, navigation } = props;
   const insets = useSafeAreaInsets();
   const [width, measure] = useState(0);
-  const dark = darkTheme(useThemeName());
+  useThemeName();
   const { handlers, select, cell, lift, motion, page } = useTabGesture(
     props,
     width,
   );
   // Preserve the animated nodes when React Navigation updates its active
-  // route mid-flight. Bend icons slightly at the moving edge of the lens.
+  // route mid-flight. Keep labels stationary while icons follow the indicator.
   const iconFrames = useMemo(
     () =>
       Array.from({ length: state.routes.length }, (_, i) => {
@@ -182,18 +180,6 @@ export function GlassTabs(props: Props) {
           });
         return {
           scale: influence(1, 1.2),
-          bend: page.interpolate({
-            inputRange: [
-              i - 0.92,
-              i - 0.48,
-              i - 0.19,
-              i + 0.19,
-              i + 0.48,
-              i + 0.92,
-            ],
-            outputRange: [0, -1.6, 0, 0, 1.6, 0],
-            extrapolate: 'clamp',
-          }),
           outline: influence(1, 0),
           filled: influence(0, 1),
         };
@@ -204,21 +190,14 @@ export function GlassTabs(props: Props) {
     <View
       style={{
         backgroundColor: colors.background,
-        paddingHorizontal: 12,
-        paddingTop: 3,
-        paddingBottom: insets.bottom + 5,
+        paddingHorizontal: 8,
+        paddingBottom: insets.bottom + 4,
       }}
     >
       <View
         style={{
-          backgroundColor: colors.surface,
-          borderRadius: 27,
-          borderWidth: 1,
-          borderColor: colors.border,
-          borderTopColor: dark ? '#ffffff40' : '#ffffff',
-          padding: 2,
-          elevation: 5,
-          shadowColor: dark ? '#000000' : colors.primary,
+          borderTopColor: colors.border,
+          borderTopWidth: StyleSheet.hairlineWidth,
         }}
       >
         <View
@@ -226,10 +205,35 @@ export function GlassTabs(props: Props) {
           style={{ flexDirection: 'row', height: railHeight }}
         >
           {width > 0 && (
-            <GlassLens
-              {...{ cell, page, lift, motion }}
-              count={state.routes.length}
-            />
+            <Animated.View
+              testID="tab-indicator"
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                width: cell,
+                alignItems: 'center',
+                transform: [{ translateX: Animated.multiply(page, cell) }],
+              }}
+            >
+              <Animated.View
+                style={{
+                  width: 24,
+                  height: 3,
+                  borderRadius: 2,
+                  backgroundColor: colors.primary,
+                  transform: [
+                    {
+                      scaleX: motion
+                        ? lift.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [1, 1.25],
+                          })
+                        : 1,
+                    },
+                  ],
+                }}
+              />
+            </Animated.View>
           )}
           {state.routes.map((r, i) => {
             const title = r.name === 'Transactions' ? 'Activity' : r.name;
@@ -255,10 +259,7 @@ export function GlassTabs(props: Props) {
                 <Animated.View
                   testID={'tab-icon-' + r.name}
                   style={{
-                    transform: [
-                      { scale: frame.scale },
-                      { translateX: motion ? frame.bend : 0 },
-                    ],
+                    transform: [{ scale: frame.scale }],
                   }}
                 >
                   <Animated.View style={{ opacity: frame.outline }}>
@@ -279,7 +280,7 @@ export function GlassTabs(props: Props) {
                   >
                     <Ionicons
                       name={glyph}
-                      color={dark ? colors.primary : tones.onPrimaryContainer}
+                      color={colors.primary}
                       size={18}
                       allowFontScaling={false}
                     />
@@ -291,12 +292,9 @@ export function GlassTabs(props: Props) {
                   minimumFontScale={0.8}
                   maxFontSizeMultiplier={1.15}
                   style={{
-                    color:
-                      i === state.index
-                        ? tones.onPrimaryContainer
-                        : colors.muted,
-                    fontSize: 10.5,
-                    fontWeight: '600',
+                    color: i === state.index ? colors.primary : colors.muted,
+                    fontSize: 11,
+                    fontWeight: i === state.index ? '600' : '500',
                   }}
                 >
                   {title}

@@ -5,7 +5,7 @@ import {
   AdaptiveText as Text,
   useDisplayScale,
 } from '../components/AdaptiveText';
-import { colors, elevation, spacing, tones } from '../theme';
+import { colors, spacing, tones, typography } from '../theme';
 import { SplitIcon } from '../components/SplitIcon';
 import { HomeSection } from '../features/HomeSection';
 import {
@@ -284,6 +284,7 @@ export function HomeScreen({ navigation }: any) {
       >
         <AppHeader
           title={greeting.primary}
+          subtitle={displayFullDate(currentDateKey)}
           action={
             <View
               style={{
@@ -333,15 +334,12 @@ export function HomeScreen({ navigation }: any) {
           }
         />
         <ReminderIntroduction />
-        <Text style={styles.homeGreetingSubtitle}>
-          {displayFullDate(currentDateKey)}
-        </Text>
         <CurrencySwitch />
         <CurrencyProvider currency={scoped.currency}>
           <Card
             style={{
-              paddingVertical: spacing.sm,
-              backgroundColor: tones.primaryContainer,
+              paddingVertical: spacing.md,
+              marginBottom: spacing.md,
             }}
           >
             <View style={[styles.rowBetween, { alignItems: 'center' }]}>
@@ -354,6 +352,9 @@ export function HomeScreen({ navigation }: any) {
                     onPress={() => navigation.navigate('Accounts')}
                     style={{ minHeight: 40, justifyContent: 'center' }}
                   >
+                    {!hidden && !separate && (
+                      <Text style={styles.summaryCaption}>Account balance</Text>
+                    )}
                     {hidden ? (
                       <Text style={styles.body}>••••</Text>
                     ) : (
@@ -379,7 +380,7 @@ export function HomeScreen({ navigation }: any) {
                                 key={a.id}
                                 style={[
                                   styles.rowBetween,
-                                  { gap: 6, paddingVertical: 2 },
+                                  { gap: 8, paddingVertical: 4 },
                                 ]}
                               >
                                 <Text
@@ -394,7 +395,7 @@ export function HomeScreen({ navigation }: any) {
                                 <Text
                                   style={{
                                     color: colors.text,
-                                    fontWeight: '700',
+                                    fontWeight: '600',
                                     maxWidth: '65%',
                                   }}
                                   adjustsFontSizeToFit
@@ -409,8 +410,8 @@ export function HomeScreen({ navigation }: any) {
                               adjustsFontSizeToFit
                               numberOfLines={1}
                               style={{
-                                fontSize: 29,
-                                fontWeight: '700',
+                                fontSize: typography.balance,
+                                fontWeight: '600',
                                 color: colors.text,
                               }}
                             >
@@ -432,9 +433,9 @@ export function HomeScreen({ navigation }: any) {
                 accessibilityState={{ expanded: !collapsed, disabled: hidden }}
                 onPress={toggleSummary}
                 style={({ pressed }) => ({
-                  padding: 11,
+                  padding: 12,
                   borderRadius: 24,
-                  backgroundColor: pressed ? colors.surface : undefined,
+                  backgroundColor: pressed ? tones.pressed : undefined,
                 })}
               >
                 {!hidden && (
@@ -576,7 +577,6 @@ export function HomeScreen({ navigation }: any) {
             )}
           </Card>
         </CurrencyProvider>
-        {/* Raised Material 3 buttons: Add is the main action, Split a lighter tonal one. */}
         <View style={styles.homeActions}>
           {buttons.map(({ route, label, icon }) => {
             const add = route === 'Add';
@@ -603,10 +603,7 @@ export function HomeScreen({ navigation }: any) {
                 android_ripple={{
                   color: add ? colors.secondary : tones.pressed,
                 }}
-                containerStyle={[
-                  styles.homeActionOuter,
-                  add ? elevation.level3 : elevation.level1,
-                ]}
+                containerStyle={styles.homeActionOuter}
                 style={[
                   add ? styles.homeActionAdd : styles.homeActionSplit,
                   buttons.length === 2 && styles.homeActionPair,
@@ -615,12 +612,12 @@ export function HomeScreen({ navigation }: any) {
                 {icon ? (
                   <Ionicons
                     name={icon}
-                    size={compactActions ? 23 : 19}
+                    size={compactActions ? 24 : 20}
                     color={add ? colors.surface : tones.onPrimaryContainer}
                   />
                 ) : (
                   <SplitIcon
-                    size={compactActions ? 24 : 21}
+                    size={compactActions ? 24 : 20}
                     color={tones.onPrimaryContainer}
                   />
                 )}

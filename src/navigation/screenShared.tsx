@@ -1,6 +1,5 @@
 import {
   themedStyles,
-  tones,
   colors,
   elevation,
   radius,
@@ -100,7 +99,7 @@ export const styles = themedStyles(() =>
     },
     resumeNoticeText: {
       color: colors.negative,
-      fontWeight: '700',
+      fontWeight: '600',
       marginBottom: spacing.sm,
     },
     muted: { color: colors.muted, fontSize: 14, marginBottom: spacing.md },
@@ -126,8 +125,7 @@ export const styles = themedStyles(() =>
       alignItems: 'center',
       paddingHorizontal: spacing.sm,
     },
-    homeGreetingSubtitle: { color: colors.muted, marginBottom: spacing.sm },
-    summaryCaption: { color: tones.onPrimaryContainer, fontSize: 14 },
+    summaryCaption: { color: colors.muted, fontSize: 13 },
     summaryTarget: {
       minHeight: 44,
       maxWidth: '100%',
@@ -137,7 +135,7 @@ export const styles = themedStyles(() =>
     homeActionPair: { minHeight: 48, flexDirection: 'row', gap: 8 },
     setupIntro: { marginBottom: spacing.sm },
     setupSection: { marginTop: spacing.md },
-    setupTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
+    setupTitle: { color: colors.text, fontSize: 16, fontWeight: '600' },
     setupHelper: {
       color: colors.muted,
       fontSize: 14,
@@ -190,17 +188,17 @@ export const styles = themedStyles(() =>
     filterTagText: {
       color: colors.text,
       fontSize: 12,
-      fontWeight: '700',
+      fontWeight: '600',
       textAlign: 'center',
     },
     homeActions: {
       flexDirection: 'row',
       gap: spacing.sm,
-      marginBottom: spacing.sm,
+      marginBottom: spacing.md,
     },
     homeActionOuter: {
       flex: 1,
-      borderRadius: radius.md,
+      borderRadius: radius.sm,
       backgroundColor: colors.background,
     },
     homeActionAdd: {
@@ -208,31 +206,31 @@ export const styles = themedStyles(() =>
       gap: 4,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: radius.md,
+      borderRadius: radius.sm,
       backgroundColor: colors.primary,
     },
     homeActionAddText: {
       color: colors.surface,
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: 14,
+      fontWeight: '600',
     },
     homeActionSplit: {
       minHeight: 64,
       gap: 4,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: radius.md,
+      borderRadius: radius.sm,
       backgroundColor: colors.surface,
     },
     homeActionSplitText: {
       color: colors.text,
-      fontSize: 13,
+      fontSize: 14,
       fontWeight: '600',
     },
     homeQuickTitle: {
       color: colors.text,
       fontSize: 18,
-      fontWeight: '700',
+      fontWeight: '600',
     },
     currencyLink: {
       alignSelf: 'flex-start',
@@ -246,7 +244,7 @@ export const styles = themedStyles(() =>
     homeActivityLinkText: {
       color: colors.primary,
       fontSize: 14,
-      fontWeight: '700',
+      fontWeight: '600',
     },
     overlay: {
       flex: 1,
@@ -257,7 +255,7 @@ export const styles = themedStyles(() =>
     sheet: { gap: spacing.sm },
     suggestion: { marginBottom: spacing.md },
     paidByCard: { marginBottom: spacing.md },
-    paidByAfter: { color: colors.text, fontSize: 14, fontWeight: '700' },
+    paidByAfter: { color: colors.text, fontSize: 14, fontWeight: '600' },
     label: { color: colors.text, marginBottom: spacing.sm, fontWeight: '600' },
     personAddPanel: { overflow: 'hidden' },
     personAddCard: { marginBottom: spacing.md },
@@ -276,7 +274,7 @@ export const styles = themedStyles(() =>
       backgroundColor: colors.primary,
       borderColor: colors.primary,
     },
-    peopleTabText: { color: colors.primary, fontSize: 16, fontWeight: '700' },
+    peopleTabText: { color: colors.primary, fontSize: 16, fontWeight: '600' },
     peopleTabTextSelected: { color: colors.surface },
     chip: {
       minHeight: 44,
@@ -296,11 +294,11 @@ export const styles = themedStyles(() =>
     sectionSmall: {
       color: colors.text,
       fontSize: 18,
-      fontWeight: '700',
+      fontWeight: '600',
       marginBottom: spacing.sm,
     },
-    warn: { color: colors.warning, marginTop: spacing.sm, fontWeight: '700' },
-    homeOver: { color: colors.warning, fontWeight: '700' },
+    warn: { color: colors.warning, marginTop: spacing.sm, fontWeight: '600' },
+    homeOver: { color: colors.warning, fontWeight: '600' },
     avatar: {
       width: 48,
       height: 48,
@@ -310,10 +308,10 @@ export const styles = themedStyles(() =>
       textAlign: 'center',
       textAlignVertical: 'center',
       fontSize: 22,
-      fontWeight: '700',
+      fontWeight: '600',
       marginBottom: spacing.sm,
     },
-    titleSmall: { color: colors.text, fontSize: 20, fontWeight: '700' },
+    titleSmall: { color: colors.text, fontSize: 20, fontWeight: '600' },
     body: { color: colors.text, fontSize: 16, fontWeight: '600' },
     shareLine: {
       flexDirection: 'row',
@@ -327,7 +325,7 @@ export const styles = themedStyles(() =>
     goalPercent: {
       color: colors.text,
       fontSize: 14,
-      fontWeight: '700',
+      fontWeight: '600',
       textAlign: 'right',
       marginBottom: -spacing.sm,
     },

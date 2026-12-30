@@ -7,6 +7,7 @@ import { MoreScreen, OptionsScreen } from '../navigation/SettingsScreens';
 import { ListRow } from '../components/common';
 import { saveOption } from '../features/device';
 import { palettes } from '../theme/palettes';
+import { applyPalette, colors, tones } from '../theme';
 
 jest.mock('../features/device', () => {
   const { NativeModules } = jest.requireActual('react-native');
@@ -21,9 +22,7 @@ jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: 'SafeAreaView',
   useSafeAreaInsets: () => ({ bottom: 12 }),
 }));
-let mockBarFocused = true;
 jest.mock('@react-navigation/native', () => ({
-  useIsFocused: () => mockBarFocused,
   useNavigation: () => ({ goBack: jest.fn() }),
 }));
 jest.mock('../hooks/useAppData', () => ({ useAppData: () => ({}) }));
@@ -31,6 +30,32 @@ jest.mock('../components/dialogs/AppDialogProvider', () => ({
   useAppDialog: () => ({}),
 }));
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
+
+test('the six palettes keep text legible on cards, buttons and selected controls', () => {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  expect(Object.keys(palettes)).toEqual(['Sage', 'Ocean', 'Sand', 'Pine', 'Midnight', 'Amethyst']);
+  try {
+    for (const name of Object.keys(palettes)) {
+      applyPalette(name);
+      for (const [ink, paper] of [
+        [colors.text, colors.surface], [colors.muted, colors.background],
+        [colors.primary, colors.surface], [colors.primary, colors.background],
+        [tones.onPrimaryContainer, tones.primaryContainer],
+      ]) {
+        const a = luminance(ink), b = luminance(paper);
+        expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  } finally {
+    applyPalette('Sage');
+  }
+});
 
 test('More and Appearance repaint in place while the theme picker stays open', async () => {
   let more!: ReactTestRenderer, options!: ReactTestRenderer;
@@ -52,7 +77,14 @@ test('More and Appearance repaint in place while the theme picker stays open', a
       .find((r) => r.props.title === 'Theme')!
       .props.onPress(),
   );
-  for (const name of ['Midnight', 'Sand', 'Sage'] as const) {
+  for (const name of [
+    'Midnight',
+    'Sand',
+    'Pine',
+    'Amethyst',
+    'Ocean',
+    'Sage',
+  ] as const) {
     const button = options.root
       .findAllByProps({ accessibilityLabel: name })
       .find((n) => typeof n.props.onPress === 'function')!;
@@ -124,7 +156,7 @@ async function renderBar() {
         StyleSheet.flatten(host('tab-icon-' + name).style).transform[0].scale,
     );
   const x = () =>
-    StyleSheet.flatten(host('tab-lens').style).transform[0].translateX;
+    StyleSheet.flatten(host('tab-indicator').style).transform[0].translateX;
   const event = (locationX: number, locationY = 24) => {
     const touch = {
       locationX: locationY < 0 ? 9 : locationX,
@@ -164,58 +196,18 @@ async function renderBar() {
   };
 }
 
-test('light moves on a stationary lens, reacts to touch and pauses when hidden or motion is off', async () => {
+test('the tab indicator stays still at rest, with no background animation', async () => {
   const bar = await renderBar();
-  const loops = jest.mocked(Animated.loop);
-  const first = loops.mock.results[0].value;
-  const [phase, config] = jest
-    .mocked(Animated.timing)
-    .mock.calls.find(([, c]) => c.isInteraction === false)!;
-  const sample = (t: number) => {
-    act(() => {
-      (phase as Animated.Value).setValue(t);
-    });
-    const top = StyleSheet.flatten(bar.host('glass-reflection').style);
-    const bottom = StyleSheet.flatten(bar.host('glass-refraction').style);
-    return {
-      top: top.transform[0].translateX,
-      bottom: bottom.transform[0].translateX,
-      brightness: top.opacity,
-    };
-  };
   try {
-    expect(config.useNativeDriver).toBe(true);
-    expect(first.start).toHaveBeenCalledTimes(1);
-    const start = sample(0);
-    const right = sample(0.25);
-    const left = sample(0.75);
-    expect(right.top - left.top).toBeGreaterThan(30);
-    expect(right.bottom - left.bottom).toBeLessThan(-20);
-    expect(right.brightness).not.toEqual(left.brightness);
+    expect(Animated.loop).not.toHaveBeenCalled();
     expect(bar.x()).toBe(0);
-    expect(bar.scales()).toEqual([1.2, 1, 1, 1, 1]);
-    const end = sample(1);
-    expect(end.top).toBeCloseTo(start.top);
-    expect(end.bottom).toBeCloseTo(start.bottom);
-    expect(end.brightness).toBeCloseTo(start.brightness);
     bar.down(35);
-    expect(sample(0).brightness).toBeGreaterThan(start.brightness);
     bar.move(175);
-    expect(sample(0).top).toBeLessThan(start.top);
-    bar.up(35);
-    mockBarFocused = false;
-    act(() => bar.view.update(bar.element(0, true)));
-    expect(first.stop).toHaveBeenCalledTimes(1);
-    mockBarFocused = true;
-    act(() => bar.view.update(bar.element(0, false)));
-    expect(loops).toHaveBeenCalledTimes(2);
-    await act(async () => saveOption('motion', 'no'));
-    expect(loops.mock.results[1].value.stop).toHaveBeenCalledTimes(1);
-    expect(loops).toHaveBeenCalledTimes(2);
+    expect(bar.x()).toBe(140);
+    bar.up(175);
+    expect(Animated.loop).not.toHaveBeenCalled();
   } finally {
-    mockBarFocused = true;
     act(() => bar.view.unmount());
-    await saveOption('motion', 'yes');
   }
 });
 
@@ -310,7 +302,7 @@ test('cancelled, multi-touch, outside and prevented drags restore the active tab
   act(() => bar.view.unmount());
 });
 
-test('page swipes drive the lens and reduced motion still allows scrubbing', async () => {
+test('page swipes drive the indicator and reduced motion still allows scrubbing', async () => {
   const bar = await renderBar();
   try {
     act(() => bar.view.update(bar.element(0, true)));

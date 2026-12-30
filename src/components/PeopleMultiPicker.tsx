@@ -48,7 +48,7 @@ export function PeopleMultiPicker({ kind, rows, selected, onChange, disabled }: 
 const styles = themedStyles(() => StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: '#00000066' },
   card: { height: '92%', maxHeight:620, maxWidth:540, width:'100%', alignSelf:'center', padding: spacing.lg, borderRadius: 16, backgroundColor: colors.background, gap: spacing.sm },
-  heading: { fontSize: 22, fontWeight: '700', color: colors.text },
+  heading: { fontSize: 22, fontWeight: '600', color: colors.text },
   muted: { color: colors.muted },
   row: { minHeight: 48, justifyContent: 'center', padding: spacing.md, borderRadius: 12 },
   selected: { backgroundColor: tones.pressed },

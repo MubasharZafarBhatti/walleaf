@@ -3,11 +3,11 @@
     android:orientation="vertical" android:background="@drawable/week_background"
     android:paddingLeft="12dp" android:paddingRight="12dp" android:paddingTop="10dp" android:paddingBottom="8dp"
     android:gravity="center_vertical" android:layoutDirection="ltr">
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+    <TextView android:id="@+id/week_heading" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginLeft="4dp" android:text="@string/week_title" android:includeFontPadding="false"
-        android:textStyle="bold" android:textColor="#26332D" android:textSize="16dp" />
-    <TextView android:id="@+id/week_total" android:layout_width="match_parent" android:layout_height="31dp"
-        android:layout_marginLeft="4dp" android:maxLines="1" android:textStyle="bold" android:textSize="24dp"
+        android:fontFamily="sans-serif-medium" android:textColor="#1E3028" android:textSize="16dp" />
+    <TextView android:id="@+id/week_total" android:layout_width="match_parent" android:layout_height="32dp" android:fontFeatureSettings="tnum"
+        android:layout_marginLeft="4dp" android:maxLines="1" android:fontFamily="sans-serif-medium" android:textSize="24dp"
         android:includeFontPadding="false" android:gravity="center_vertical"
         android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10dp" android:autoSizeMaxTextSize="25dp"
         android:textColor="#1E2821" android:text="Walleaf" />
@@ -15,7 +15,7 @@
         android:layout_marginLeft="4dp" android:maxLines="1" android:textSize="13dp"
         android:includeFontPadding="false" android:autoSizeTextType="uniform"
         android:autoSizeMinTextSize="9dp" android:autoSizeMaxTextSize="14dp"
-        android:textColor="#396C3B" android:text="Weekly spending" />
+        android:textColor="#326049" android:text="Weekly spending" />
     <LinearLayout android:id="@+id/week_chart" android:orientation="horizontal"
         android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
         android:layout_marginTop="8dp">

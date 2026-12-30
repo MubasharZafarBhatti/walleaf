@@ -92,6 +92,14 @@ class WalleafDevice(private val ctx: ReactApplicationContext) : ReactContextBase
             p.reject("SAVE", "Could not save preference.")
             return
         }
+        if (key == "theme") {
+            runCatching {
+                WeekWidget.refresh(ctx)
+                val manager = AppWidgetManager.getInstance(ctx)
+                val ids = manager.getAppWidgetIds(ComponentName(ctx, WalleafWidget::class.java))
+                WalleafWidget().onUpdate(ctx, manager, ids)
+            }
+        }
         if ((key == "lock" || key == "masked") && value == "yes") {
             runCatching { WeekWidget.update(ctx, "") }
         }

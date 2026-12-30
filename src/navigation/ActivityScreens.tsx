@@ -44,7 +44,7 @@ const ACTIVITY_PAGE = 100;
 
 function DayHeading({day, totals}:{day:string;totals:DailyActivity[]}) {
   const label = {color:colors.muted,fontSize:14,fontWeight:'400' as const};
-  return <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:6,paddingVertical:10}}>
+  return <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:8,paddingVertical:12}}>
     <Text style={label}>{displayFullDate(day)}</Text>
     <View style={{marginLeft:'auto',maxWidth:'100%'}}>
       {totals.map(d=><Text key={d.currency} style={[label,{textAlign:'right'}]}>{d.spent<0?'Net refunds':'Spent'} {formatMoney(Math.abs(d.spent),d.currency)}</Text>)}
@@ -186,10 +186,13 @@ export function ActivityListScreen({ navigation, route }: any) {
     return () => { active = false; };
   }, [advanced,filterKey,detail,db, focused, transactions, entries, groups, type, range, from, to, query, account, selectedIds, currency, category, person, group, retry,currentDateKey, pageLimit, order]);
   // Stable row renderer: a data refresh elsewhere re-renders this screen's header, not every loaded row.
-  const renderRow = useCallback(({ item }: { item: ActivityRow }) => {
+  const renderRow = useCallback(({ item, index }: { item: ActivityRow; index: number }) => {
+    const first = rows[index - 1]?.occurred_on !== item.occurred_on;
+    const last = rows[index + 1]?.occurred_on !== item.occurred_on;
+    const position = first ? (last ? 'only' : 'first') : (last ? 'last' : 'middle');
     const icon = activityIcon(item);
-    return <ListRow card icon={icon.name} iconTone={icon.tone} title={item.title} subtitle={item.type==='TRANSFER'?item.account_name+' → '+item.destination_name+(item.destination_amount_minor!=null?' · Received '+formatMoney(item.destination_amount_minor,item.destination_currency):''):activitySubtitle(item, '')} onPress={() => navigation.navigate('ActivityDetail', { kind: item.kind, sourceId: item.source_id })} right={<MoneyText amount={item.source==='REFUND'?-item.amount_minor:item.amount_minor} currency={item.currency} type={item.source==='REFUND'?'positive':item.type === 'EXPENSE' ? 'negative' : item.type === 'INCOME' ? 'positive' : 'neutral'} />} />;
-  }, [navigation]);
+    return <ListRow card groupPosition={position} icon={icon.name} iconTone={icon.tone} title={item.title} subtitle={item.type==='TRANSFER'?item.account_name+' → '+item.destination_name+(item.destination_amount_minor!=null?' · Received '+formatMoney(item.destination_amount_minor,item.destination_currency):''):activitySubtitle(item, '')} onPress={() => navigation.navigate('ActivityDetail', { kind: item.kind, sourceId: item.source_id })} right={<MoneyText amount={item.source==='REFUND'?-item.amount_minor:item.amount_minor} currency={item.currency} type={item.source==='REFUND'?'positive':item.type === 'EXPENSE' ? 'negative' : item.type === 'INCOME' ? 'positive' : 'neutral'} />} />;
+  }, [navigation, rows]);
   const filterSummary = [
     type !== 'ALL' && `Type: ${typeRows.find(([id]) => id === type)?.[1] ?? type}`,
     range !== 'ALL' && `Dates: ${range === 'CUSTOM' ? `${from} to ${to}` : rangeRows.find(([id]) => id === range)?.[1] ?? range}`,
@@ -213,7 +216,7 @@ export function ActivityListScreen({ navigation, route }: any) {
     ? Number(bounds.from.slice(-2))+'–'+Number(bounds.to.slice(-2))+' '+parseDateKey(bounds.from).toLocaleDateString(undefined,{month:'short'})+' '+bounds.from.slice(0,4)
     : bounds?.from && bounds?.to ? displayFullDate(bounds.from)+(bounds.from===bounds.to?'':' – '+displayFullDate(bounds.to)):'All dates';
   return <Screen>
-    {detail?<BackHeader title="Transactions" action={!!daily.length && !error && <Pressable accessibilityRole="button" accessibilityLabel="Export filtered CSV" disabled={exporting} onPress={exportRange} style={{padding:12}}><Ionicons name="download-outline" size={20} color={colors.primary}/></Pressable>}/>:<AppHeader title="Transactions" action={<Pressable accessibilityLabel="Manage categories" accessibilityRole="button" style={{padding: 12}} onPress={() => navigation.navigate('Categories')}><Ionicons name="pricetags-outline" color={colors.primary} size={22} /></Pressable>} />}
+    {detail?<BackHeader title="Transactions" action={!!daily.length && !error && <Pressable accessibilityRole="button" accessibilityLabel="Export filtered CSV" disabled={exporting} onPress={exportRange} style={{padding:12}}><Ionicons name="download-outline" size={20} color={colors.primary}/></Pressable>}/>:<AppHeader title="Activity" action={<Pressable accessibilityLabel="Manage categories" accessibilityRole="button" style={{padding: 12}} onPress={() => navigation.navigate('Categories')}><Ionicons name="pricetags-outline" color={colors.primary} size={22} /></Pressable>} />}
     <FlatList
       data={rows}
       showsVerticalScrollIndicator={false}
@@ -229,7 +232,7 @@ export function ActivityListScreen({ navigation, route }: any) {
         {/* Type and date range live in the Filter panel so the list starts higher on small screens. */}
         {/* Two equal halves, so neither button changes size when its label changes. */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-          <View style={{ flex: 1 }}><SecondaryButton compact title={count?'Filter · '+count:'Filter'} onPress={()=>{previous.current=selection;setMore(!!(currencyChoice||person||group));setAdvanced(true)}} /></View>
+          <View style={{ flex: 1 }}><SecondaryButton compact icon="options-outline" title={count?'Filter · '+count:'Filter'} onPress={()=>{previous.current=selection;setMore(!!(currencyChoice||person||group));setAdvanced(true)}} /></View>
           <View style={{ flex: 1 }}>
             <SecondaryButton
               compact
@@ -244,7 +247,7 @@ export function ActivityListScreen({ navigation, route }: any) {
           <View style={{flex:1,backgroundColor:'#0006',justifyContent:'center',padding:18}}>
           <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Dismiss filters" onPress={()=>closeFilters(false)}/>
           <MotionView enter effect="pop" style={{backgroundColor:colors.background,padding:16,width:'100%',alignSelf:'center',maxWidth:520,maxHeight:'90%',borderRadius:20}}>
-          <Text style={{color:colors.text,fontSize:20,fontWeight:'700',marginBottom:12}}>Filters</Text>
+          <Text style={{color:colors.text,fontSize:20,fontWeight:'600',marginBottom:12}}>Filters</Text>
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <Picker label="Type" value={type} setValue={(value) => setType(value as ActivityType)} rows={typeRows} />
           <Picker label="Date range" value={range} setValue={(value) => {
@@ -278,7 +281,7 @@ export function ActivityListScreen({ navigation, route }: any) {
             style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:6,minHeight:44,paddingVertical:6}}>
             <Text style={{fontSize:14,fontWeight:'600',color:colors.text}}>{heading}</Text>
             <View style={{marginLeft:'auto',maxWidth:'100%'}}>
-              {[...byCurrency].map(([code,total])=><Text key={code} style={{textAlign:'right',fontWeight:'700',color:colors.text}}>{total.spent<0?'Net refunds':'Spent'} {formatMoney(Math.abs(total.spent),code)}</Text>)}
+              {[...byCurrency].map(([code,total])=><Text key={code} style={{textAlign:'right',fontWeight:'600',color:colors.text}}>{total.spent<0?'Net refunds':'Spent'} {formatMoney(Math.abs(total.spent),code)}</Text>)}
             </View>
             {(!!daily.length || !detail) && <Ionicons name={summaryOpen?'chevron-up':'chevron-down'} size={16} color={colors.primary}/>}
           </Pressable>

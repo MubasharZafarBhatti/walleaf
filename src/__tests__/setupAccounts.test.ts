@@ -166,7 +166,7 @@ describe('source UI assertions (not rendered interaction tests)', () => {
     expect(accounts).toContain('Ask every time');
     // The list follows the Settings display currency (amounts are never converted), like every other screen.
     // Each account is shown in its own currency, grouped with the other accounts in that currency.
-    expect(accounts).toContain("<Text style={{ color: colors.text, fontWeight: '700' }}>{formatMoney(calculateAccountBalance(a, transactions, entries), a.currency)}</Text>");
+    expect(accounts).toContain("<Text style={{ color: colors.text, fontWeight: '600' }}>{formatMoney(calculateAccountBalance(a, transactions, entries), a.currency)}</Text>");
     expect(accounts).toContain('accountTotalsByCurrency(accounts, transactions, entries)');
     expect(accounts).toContain('formatMoney(section.totalMinor, section.code)');
     expect(accounts).toContain("navigation.navigate('AccountDetail', { accountId: a.id })");

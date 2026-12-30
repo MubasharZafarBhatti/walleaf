@@ -37,7 +37,7 @@ export function HomeSection({ section, navigation, month, spent, scoped }: {
   const income = useMemo(() => section === 'month' ? transactions.reduce((sum,t) =>
     !t.deleted_at && t.type === 'INCOME' && t.occurred_on.startsWith(month) ? sum + t.amount_minor : sum, 0) : 0,
     [section, transactions, month]);
-  const amount = (value: number) => <Text style={{ color: value < 0 ? colors.negative : colors.text, fontWeight: '700' }}>{fmt(value)}</Text>;
+  const amount = (value: number) => <Text style={{ color: value < 0 ? colors.negative : colors.text, fontWeight: '600' }}>{fmt(value)}</Text>;
   if (section === 'week') return <WeekCard scoped={scoped} navigation={navigation} />;
   return <View>
     {!['month','limits','goals'].includes(section) && <ExtraPanel section={section} scoped={scoped} navigation={navigation}/>}

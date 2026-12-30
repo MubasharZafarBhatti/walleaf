@@ -2,7 +2,7 @@
 
 Walleaf is an offline expense tracker for Android. Track spending across accounts, split bills with friends and settle up when the cash paid differs from the amount owed. Your records stay on your phone unless you export them.
 
-Version 2.3.0 · Android build 28 · [Download the latest APK](https://github.com/MubasharZafarBhatti/walleaf/releases/latest) · [Change history](CHANGELOG.md)
+Version 2.4.0 · Android build 29 · [Download the latest APK](https://github.com/MubasharZafarBhatti/walleaf/releases/latest) · [Change history](CHANGELOG.md)
 
 ## Getting started
 
@@ -10,11 +10,15 @@ Version 2.3.0 · Android build 28 · [Download the latest APK](https://github.co
 2. Tap **Add** for an expense or income. Tap **Split** to share a bill. Select everyone who paid, then choose who shared the cost.
 3. Open **Activity** to check spending by day. Tap **Spent** on Home to explore a date range in Insights.
 
+### Appearance
+
+Choose **More → Settings → Appearance → Theme** to preview Sage, Ocean, Sand, Pine, Midnight or Amethyst. Sage is the default. Your selection applies to both Android widgets. In Activity, consecutive entries on the same day share a panel. The tab indicator follows taps and drags and stays still at rest.
+
 ### This week
 
 - To add the Android widget, open **More → Settings → Home → Add This week widget** and confirm. You can also long-press an empty space on your phone’s home screen and choose **Widgets → Walleaf → This week**. The existing + Expense widget remains available.
 - To show the chart inside Walleaf, choose **More → Settings → Home → Home sections → This week**. If three sections are selected, uncheck one first.
-- The widget uses your main currency. The Home chart follows the currency switch. Each compares spending through today with the same weekdays last week, using your week start. Refunds reduce spending on the day received. Red bars show days when refunds exceeded purchases. Tap the chart for the week’s activity.
+- The widget uses your main currency. The Home chart follows the currency switch. Each compares spending through today with the same weekdays last week, using your week start. Today is underlined. Refunds reduce spending on the day received. Red bars show days when refunds exceeded purchases. Tap the chart for the week’s activity.
 - **Hide amounts** and **App lock** conceal the widget’s total, comparison and chart. The widget uses a private summary for up to 14 days. Android controls the timing of date changes while Walleaf is closed. Open Walleaf to refresh immediately.
 
 ### Home and reminders
@@ -61,7 +65,7 @@ Positive differences mean you received extra or gave less. Negative differences 
 
 ## Updating and backups
 
-Export a backup before updating. Install version 2.3.0 over your existing installation to retain data and settings. If Android refuses the update, keep the existing app installed. Restore accepts format 2 files with schema 15. Keep earlier backups with their matching app version.
+Export a backup before updating. Install version 2.4.0 over your existing installation to retain data and settings. If Android refuses the update, keep the existing app installed. Restore accepts format 2 files with schema 15. Keep earlier backups with their matching app version.
 
 **More → Settings → Backups** offers optional local recovery copies. Keep the latest copy for each of 3, 7 or 14 days of use. They are unencrypted and stored in private app storage. Uninstalling clears them. Export a separate file to keep your records across reinstalls.
 
@@ -70,6 +74,8 @@ Device preferences are separate from financial backups. Password-protected expor
 ## Built with
 
 Expo SDK 57, React Native 0.86, TypeScript, Expo SQLite, React Navigation and Jest.
+
+The interface review used [Unslop by Damir Sokolovsky](https://github.com/heydamir/unslop), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Run it
 

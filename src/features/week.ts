@@ -77,8 +77,14 @@ export function weekReader(
       comparison: comparison(total, previous, currency),
       days: days.map(({ label, amount, date }) => ({
         label: label[0],
+        today: date === day,
         description:
-          date > day ? label : label + ', ' + formatMoney(amount, currency),
+          date > day
+            ? label
+            : (date === day ? 'Today, ' : '') +
+              label +
+              ', ' +
+              formatMoney(amount, currency),
         fraction: amount / peak,
       })),
     };

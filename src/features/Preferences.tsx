@@ -7,7 +7,7 @@ import { SelectField, FormScreen } from '../components/forms';
 import { useAppDialog } from '../components/dialogs/AppDialogProvider';
 import { useAppData } from '../hooks/useAppData';
 import { localNotificationApi } from '../services/notifications/LocalNotificationApi';
-import { applyPalette, colors, spacing, tones } from '../theme';
+import { applyPalette, spacing } from '../theme';
 import { palettes, type ThemeName } from '../theme/palettes';
 import {
   homeSections,
@@ -96,7 +96,7 @@ export function DeviceSettings({
         <Reveal open={choosing} origin="left">
           <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
             {(Object.keys(palettes) as ThemeName[]).map((name) => {
-              const [background, , primary] = palettes[name];
+              const [background, surface, primary, ink, , border, , bars] = palettes[name];
               const selected = prefs.theme === name;
               return (
                 <Pressable
@@ -111,15 +111,16 @@ export function DeviceSettings({
                     margin: '1%',
                     borderRadius: 16,
                     padding: spacing.md,
-                    backgroundColor: selected ? tones.primaryContainer : colors.surface,
-                    borderColor: selected ? colors.primary : colors.border,
+                    backgroundColor: background,
+                    borderColor: selected ? primary : border,
                     borderWidth: 2,
                   }}
                 >
-                  <View style={{flexDirection:'row',gap:4,marginBottom:6}}>
-                    {[background,primary].map(tint=><View key={tint} style={{backgroundColor:tint,width:16,height:16,borderRadius:8,borderColor:colors.border,borderWidth:1}}/>)}
+                  <View accessible={false} importantForAccessibility="no-hide-descendants"
+                    style={{flexDirection:'row',alignItems:'flex-end',gap:4,padding:8,borderRadius:8,backgroundColor:surface,marginBottom:8}}>
+                    {[8,16,12,20,16,8,12].map((height,index)=><View key={index} style={{flex:1,height,borderRadius:3,backgroundColor:index===6?primary:bars}}/>)}
                   </View>
-                  <Text style={{ color: selected ? tones.onPrimaryContainer : colors.text, fontWeight: '600' }}>
+                  <Text style={{ color: ink, fontWeight: '600' }}>
                     {name}
                     {prefs.theme === name ? ' ✓' : ''}
                   </Text>

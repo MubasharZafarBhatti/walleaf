@@ -149,10 +149,12 @@ export function LoadingScreen() {
 
 export function AppHeader({
   title,
+  subtitle,
   action,
   info,
 }: {
   title: string;
+  subtitle?: string;
   action?: ReactNode;
   /** Optional extra explanation behind an (i) tip, instead of a paragraph under the title. */
   info?: string;
@@ -162,7 +164,14 @@ export function AppHeader({
   const short=title.length<=24 && fontScale<=1.15 && width>=350;
   return (
     <View style={styles.header}>
-      {action && !info ? (
+      {subtitle ? (
+        <View style={styles.titleWithActions}>
+          <View style={{ flexDirection: 'row' }}>
+            <Text accessibilityLabel={title} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.titleWithActions, styles.contextTitle]}>{title}</Text>
+          </View>
+          <Text style={{color:colors.muted, fontSize:typography.caption}}>{subtitle}</Text>
+        </View>
+      ) : action && !info ? (
         <Text maxFontSizeMultiplier={1.3} key={width+":"+fontScale+":"+title} style={[styles.title, styles.titleWithActions,short && width<400 && {fontSize:20,lineHeight:26}]} adjustsFontSizeToFit minimumFontScale={0.74} numberOfLines={short?1:2} accessibilityLabel={title}>
           {title}
         </Text>
@@ -281,6 +290,7 @@ export const TextField = forwardRef<
     money = keyboardType === 'decimal-pad' || keyboardType === 'numbers-and-punctuation',
     ...nativeProps
   } = props;
+  const [focused, setFocused] = useState(false);
   const hideMoney = useAmountsHidden() && money;
   const [moneySelection, setMoneySelection] = useState<TextInputProps['selection']>();
   const inputRef = useRef<TextInput | null>(null);
@@ -314,8 +324,8 @@ export const TextField = forwardRef<
         {...nativeProps}
         secureTextEntry={hideMoney || nativeProps.secureTextEntry}
         contextMenuHidden={hideMoney || nativeProps.contextMenuHidden}
-        onFocus={(event) => { focusFormField(inputRef.current); props.onFocus?.(event); }}
-        onBlur={(event) => { focusFormField(null); props.onBlur?.(event); }}
+        onFocus={(event) => { setFocused(true); focusFormField(inputRef.current); props.onFocus?.(event); }}
+        onBlur={(event) => { setFocused(false); focusFormField(null); props.onBlur?.(event); }}
         placeholder={placeholder}
         accessibilityLabel={props.accessibilityLabel ?? label ?? placeholder}
         value={displayedValue}
@@ -334,7 +344,8 @@ export const TextField = forwardRef<
         keyboardType={keyboardType}
         inputMode={inputMode}
         maxLength={maxLength}
-        style={[styles.input, style]}
+        selectionColor={colors.primary}
+        style={[styles.input, money && { fontVariant: ['tabular-nums'], fontSize: 18, fontWeight: '500' }, focused && { borderColor: colors.primary }, style]}
       />
     </View>
   );
@@ -722,13 +733,12 @@ function isLightColor(hex: string): boolean {
   return 0.299 * r + 0.587 * g + 0.114 * b > 160;
 }
 
-/** Round leading icon; expense/income get a faint red/green wash, everything else stays Sage. */
-export function RowIcon({ name, tone = 'neutral', color: customColor }: { name: IconName; tone?: IconTone; color?: string }) {
+/** Keep the icon column quiet except for explicit category legend swatches. */
+export function RowIcon({ name, tone, color: customColor }: { name: IconName; tone?: IconTone; color?: string }) {
   // A custom colour (a chart legend) fills the circle so it matches its slice exactly;
   // the icon switches to dark or white for contrast.
-  const background = customColor ?? (tone === 'negative' ? tones.negativeContainer : tone === 'positive' ? tones.positiveContainer : tones.primaryContainer);
-  const color = customColor ? (isLightColor(customColor) ? colors.text : colors.surface) : tone === 'negative' ? colors.negative : tone === 'positive' ? colors.positive : colors.primary;
-  return <View style={[styles.rowIcon, { backgroundColor: background }]}><Ionicons name={name} size={20} color={color} /></View>;
+  const color = customColor ? (isLightColor(customColor) ? '#16231B' : '#FFFFFF') : tone === 'negative' ? colors.negative : tone === 'positive' ? colors.positive : colors.muted;
+  return <View style={[styles.rowIcon, { backgroundColor: customColor ?? 'transparent', width: customColor ? 32 : 20 }]}><Ionicons name={name} size={20} allowFontScaling={false} color={color} /></View>;
 }
 
 export function ListRow({
@@ -743,6 +753,7 @@ export function ListRow({
   iconTone,
   iconColor,
   card = false,
+  groupPosition,
   titleLines = 1,
   checked,
   expanded,
@@ -760,6 +771,7 @@ export function ListRow({
   iconColor?: string;
   /** Full-width rounded card with margins (Transactions, Recent Activity) instead of a divider row. */
   card?: boolean;
+  groupPosition?: 'first' | 'middle' | 'last' | 'only';
   /** Lines the title of a card row may wrap to, for sentences such as "Ali owes Sara". */
   titleLines?: number;
   checked?: boolean;
@@ -772,6 +784,8 @@ export function ListRow({
   if (isSwitch) right = <ToggleIndicator checked={checked} disabled={!onPress} />;
   const stack=!isSwitch && !!right && (fontScale>1.3 || (card && width/fontScale<330));
   if (card) {
+    const joinedTop = groupPosition === 'middle' || groupPosition === 'last';
+    const joinedBottom = groupPosition === 'first' || groupPosition === 'middle';
     return (
       <PressableScale
         onPress={onPress}
@@ -784,8 +798,8 @@ export function ListRow({
         accessibilityState={{ disabled: !onPress, checked, expanded }}
         disabled={!onPress}
         android_ripple={{ color: tones.pressed }}
-        containerStyle={styles.rowCardOuter}
-        style={[styles.rowCard,expanded && styles.expandedControl,stack && {flexWrap:'wrap'}, preview && { minHeight: verticalPadding !== undefined ? 0 : 56 }, verticalPadding !== undefined && { paddingVertical: verticalPadding }]}
+        containerStyle={[styles.rowCardOuter, joinedBottom && { marginBottom: 0 }, groupPosition && { borderRadius: 0 }]}
+        style={[styles.rowCard, joinedTop && styles.joinedTop, joinedBottom && styles.joinedBottom, expanded && styles.expandedControl,stack && {flexWrap:'wrap'}, preview && { minHeight: verticalPadding !== undefined ? 0 : 56 }, verticalPadding !== undefined && { paddingVertical: verticalPadding }]}
       >
         {icon ? <RowIcon name={icon} tone={iconTone} color={iconColor} /> : null}
         <View style={styles.rowText}>
@@ -838,12 +852,13 @@ const styles = themedStyles(() => StyleSheet.create({
     marginBottom: spacing.sm,
   },
   // Reserve the controls' full width before measuring a long or scaled title.
+  contextTitle: { color: colors.text, fontSize: 18, lineHeight: 24, fontWeight: '600' },
   titleWithActions: { flex: 1, minWidth: 0, marginEnd: spacing.sm },
   title: {
     color: colors.text,
     fontSize: typography.title,
-    fontWeight: '700',
-    lineHeight: 34,
+    fontWeight: '600',
+    lineHeight: 32,
   },
   section: {
     marginTop: spacing.xl,
@@ -868,12 +883,12 @@ const styles = themedStyles(() => StyleSheet.create({
   },
   muted: {
     color: colors.muted,
-    fontSize: typography.secondary,
+    fontSize: typography.caption,
     marginTop: spacing.xs,
   },
   primaryButton: {
     minHeight: 48,
-    borderRadius: radius.md,
+    borderRadius: radius.sm,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -882,7 +897,7 @@ const styles = themedStyles(() => StyleSheet.create({
   },
   expandedControl:{backgroundColor:tones.primaryContainer,borderColor:colors.primary,borderRadius:radius.md},
   buttonClip: {
-    borderRadius: radius.md,
+    borderRadius: radius.sm,
     overflow: 'hidden',
     marginVertical: spacing.xs,
   },
@@ -891,11 +906,11 @@ const styles = themedStyles(() => StyleSheet.create({
     textAlign: 'center',
     color: colors.surface,
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   secondaryButton: {
     minHeight: 48,
-    borderRadius: radius.md,
+    borderRadius: radius.sm,
     borderColor: colors.border,
     borderWidth: 1,
     alignItems: 'center',
@@ -908,7 +923,7 @@ const styles = themedStyles(() => StyleSheet.create({
     textAlign: 'center',
     color: colors.primary,
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   disabledButton: { backgroundColor: tones.primaryContainer, borderColor: colors.border },
   disabledLabel: { color: colors.muted },
@@ -977,7 +992,7 @@ const styles = themedStyles(() => StyleSheet.create({
     flex: 1,
     color: colors.text,
     fontSize: 18,
-    fontWeight: '700',
+    fontWeight: '600',
     textAlign: 'center',
   },
   calendarNavButton: {
@@ -1053,7 +1068,7 @@ const styles = themedStyles(() => StyleSheet.create({
   },
   calendarDayTextToday: {
     color: colors.primary,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   calendarDayTextSelected: {
     color: colors.surface,
@@ -1075,10 +1090,8 @@ const styles = themedStyles(() => StyleSheet.create({
     alignItems: 'center',
   },
   progressTrack: {
-    height: 10,
-    backgroundColor: colors.surface,
-    borderColor:colors.muted,
-    borderWidth:1,
+    height: 6,
+    backgroundColor: tones.primaryContainer,
     borderRadius: radius.pill,
     overflow: 'hidden',
     marginVertical: spacing.xs,
@@ -1114,10 +1127,12 @@ const styles = themedStyles(() => StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: radius.md,
   },
+  joinedTop: { borderTopLeftRadius: 0, borderTopRightRadius: 0, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  joinedBottom: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
   rowIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 32,
+    height: 32,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1126,7 +1141,7 @@ const styles = themedStyles(() => StyleSheet.create({
   sectionWrap: { marginTop: spacing.xl, marginBottom: spacing.md },
   sectionText: { color: colors.text, fontSize: typography.section, fontWeight: '600' },
   money: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: typography.body,
+    fontWeight: '500',
   },
 }));

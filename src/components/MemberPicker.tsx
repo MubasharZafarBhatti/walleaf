@@ -48,6 +48,6 @@ const styles = themedStyles(() => StyleSheet.create({
   chipText: { color: colors.primary, fontWeight: '600' },
   overlay: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: '#00000066' },
   card: { height: '72%', padding: spacing.lg, borderRadius: 16, backgroundColor: colors.background },
-  heading: { fontSize: 22, fontWeight: '700', color: colors.text, marginBottom: spacing.md },
+  heading: { fontSize: 22, fontWeight: '600', color: colors.text, marginBottom: spacing.md },
   row: { minHeight: 48, justifyContent: 'center', padding: spacing.md },
 }));

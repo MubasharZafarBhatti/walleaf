@@ -40,6 +40,8 @@ test('matches elapsed weekdays across the year boundary, in one currency, includ
     tx('2026-01-02', 100),
   ];
   const data = weekSnapshots(rows, 'PKR', 'MONDAY', today, accounts);
+  expect(data[today].days.map(d => d.today)).toEqual([false,false,false,true,false,false,false]);
+  expect(data['2026-01-05'].days[0].today).toBe(true);
   expect(data[today].total).toBe('Rs. 3,520');
   expect(data[today].comparison).toBe('12% less than last week');
   expect(data[today].days.map((day) => day.label).join('')).toBe('MTWTFSS');

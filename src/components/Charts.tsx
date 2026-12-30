@@ -5,7 +5,7 @@ import { StyleSheet, View } from 'react-native';
 import Svg, { Circle, G } from 'react-native-svg';
 
 /** Sage shades (plus the gold accent) so charts stay close to the app's monochrome look. */
-export const chartPalette = ['#446A5A', '#7A9C8B', '#B1C8BA', '#D3A95B', '#9A7647'];
+export const chartPalette = ['#326049', '#67936B', '#B1C8BA', '#C59A4B', '#9A7647'];
 export const chartOtherColor = '#CBD3CA';
 
 
@@ -109,7 +109,7 @@ export function compactAmount(minor: number): string {
 const styles = themedStyles(() => StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36 },
   centerTitle: { color: colors.muted, fontSize: 13 },
-  centerValue: { color: colors.text, fontSize: 18, fontWeight: '700' },
+  centerValue: { color: colors.text, fontSize: 18, fontWeight: '600' },
   bars: { flexDirection: 'row', alignItems: 'flex-end', columnGap: spacing.sm },
   barColumn: { flex: 1, alignItems: 'center', justifyContent: 'flex-end', height: '100%' },
   barValue: { color: colors.muted, fontSize: 11, marginBottom: 4 },
@@ -117,5 +117,5 @@ const styles = themedStyles(() => StyleSheet.create({
   baseline: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
   labels: { flexDirection: 'row', columnGap: spacing.sm, marginTop: spacing.xs },
   barLabel: { flex: 1, textAlign: 'center', color: colors.muted, fontSize: 12 },
-  barLabelActive: { color: colors.primary, fontWeight: '700' },
+  barLabelActive: { color: colors.primary, fontWeight: '600' },
 }));

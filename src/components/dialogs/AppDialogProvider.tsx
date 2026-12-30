@@ -199,7 +199,7 @@ const styles = themedStyles(() => StyleSheet.create({
   title: {
     color: colors.text,
     fontSize: typography.section,
-    fontWeight: '700',
+    fontWeight: '600',
     marginBottom: spacing.md,
   },
   message: {
@@ -245,7 +245,7 @@ const styles = themedStyles(() => StyleSheet.create({
   actionText: {
     color: colors.primary,
     fontSize: typography.secondary,
-    fontWeight: '700',
+    fontWeight: '600',
     flexShrink: 1,
     maxWidth: '100%',
     textAlign: 'center',

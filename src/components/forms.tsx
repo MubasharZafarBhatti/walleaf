@@ -1,6 +1,6 @@
 import { MotionView, easeLayout } from "./Motion";
 import { AdaptiveText as Text } from './AdaptiveText';
-import { themedStyles, tones , colors, spacing } from '../theme';
+import { themedStyles, tones , colors, spacing, typography, radius } from '../theme';
 import { motionAllowed, useMotion } from '../features/device';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
@@ -122,15 +122,15 @@ const styles = themedStyles(() => StyleSheet.create({
   selectValue: { flexDirection: 'row', alignItems: 'center', columnGap: spacing.md, flexShrink: 1 },
   pickerRowContent: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   selectFieldWrap: { marginBottom: spacing.md },
-  selectFieldClip: { borderRadius: 12, overflow: 'hidden' },
-  selectField: { minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: spacing.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  selectFieldClip: { borderRadius: radius.sm, overflow: 'hidden' },
+  selectField: { minHeight: 48, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: spacing.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   selectFieldText: { flexShrink: 1, color: colors.text, fontSize: 16, fontWeight: '500' },
   formContent: { paddingBottom: spacing.xl },
   pickerOverlay: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: '#00000066' },
   pickerCard: { height:'90%', maxHeight:640, maxWidth:540, width:'100%', alignSelf:'center', padding: spacing.lg, borderRadius: 16, backgroundColor: colors.background },
-  pickerTitle: { color: colors.text, fontWeight: '700', fontSize: 22, marginBottom: spacing.md },
+  pickerTitle: { color: colors.text, fontWeight: '600', fontSize: 20, marginBottom: spacing.md },
   pickerRow: { minHeight: 48, justifyContent: 'center', padding: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
   backHeader: { minHeight: 52, flexDirection: 'row', alignItems: 'center', marginBottom: spacing.md },
   backButton: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', marginRight: spacing.sm },
-  backTitle: { flex: 1, color: colors.text, fontSize: 28, lineHeight: 34, fontWeight: '700' },
+  backTitle: { flex: 1, color: colors.text, fontSize: typography.title, lineHeight: 32, fontWeight: '600' },
 }));

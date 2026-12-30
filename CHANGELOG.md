@@ -2,6 +2,13 @@
 
 [2.0.5](https://github.com/MubasharZafarBhatti/walleaf/releases/tag/v2.0.5) is the first public release since 1.3.0. The entries in between describe development builds. Their changes are included in 2.0.5.
 
+## 2.4.0 (Android build 29)
+
+- Home puts the balance first, with a smaller greeting and date, aligned amounts and a slimmer budget track. The updated typography, forms, buttons and list styles carry through the app.
+- Activity groups consecutive entries by day. Accounts and More use grouped rows. The bottom tab indicator follows taps and drags and stays still when idle.
+- Preview all six themes in Appearance. Both Android widgets now use the selected theme. The weekly chart marks today on Home and on the launcher.
+- Existing currency settings, Home section choices, backup format and database schema are unchanged.
+
 ## 2.3.0 (Android build 28)
 
 - Add **This week** from Android’s widget picker or from **More → Settings → Home**. The original shortcut widget remains available.

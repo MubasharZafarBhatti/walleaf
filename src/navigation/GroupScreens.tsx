@@ -277,7 +277,7 @@ export function GroupMemberScreen({ route, navigation }: any) {
           <Text style={styles.body}>{bill.title}</Text>
           <Text style={styles.muted}>{displayFullDate(bill.occurredOn)} | Bill total {fmt(bill.totalMinor)}</Text>
           <Text style={styles.muted}>Paid {fmt(own.paidMinor)} | Share {fmt(own.shareMinor)}</Text>
-          <Text style={{ color: net > 0 ? colors.positive : net < 0 ? colors.negative : colors.text, fontWeight: '700', marginBottom: spacing.xs }}>{net > 0 ? `+ ${fmt(net)} to get back` : net < 0 ? `- ${fmt(-net)} to pay` : 'Even on this bill'}</Text>
+          <Text style={{ color: net > 0 ? colors.positive : net < 0 ? colors.negative : colors.text, fontWeight: '600', marginBottom: spacing.xs }}>{net > 0 ? `+ ${fmt(net)} to get back` : net < 0 ? `- ${fmt(-net)} to pay` : 'Even on this bill'}</Text>
           {bill.routes.filter((r) => r.from === identity || r.to === identity).map((r) => <Text key={`${r.from}:${r.to}`} style={styles.muted}>{routeSentence(r, nameOf)} — {fmt(r.amountMinor)}</Text>)}
         </Card>
       </Pressable>;
@@ -464,7 +464,7 @@ export function GroupSettleScreen({ route, navigation }: any) {
     {groupPersonLedger(snapshot, personId).map((entry) => <Card key={entry.id}>
       <Text style={styles.body}>{entry.title} — {displayFullDate(entry.occurredOn)}</Text>
       <Text style={styles.muted}>{entry.description}</Text>
-      <Text style={{ color: entry.deltaMinor > 0 ? colors.positive : entry.deltaMinor < 0 ? colors.negative : colors.text, fontWeight: '700' }}>{entry.offsetMinor ? `Offset ${fmt(entry.offsetMinor)}` : `${entry.deltaMinor >= 0 ? '+ ' : '- '}${fmt(Math.abs(entry.deltaMinor))}`}</Text>
+      <Text style={{ color: entry.deltaMinor > 0 ? colors.positive : entry.deltaMinor < 0 ? colors.negative : colors.text, fontWeight: '600' }}>{entry.offsetMinor ? `Offset ${fmt(entry.offsetMinor)}` : `${entry.deltaMinor >= 0 ? '+ ' : '- '}${fmt(Math.abs(entry.deltaMinor))}`}</Text>
       <Text style={styles.muted}>{entry.direction}{entry.remainingMinor !== null ? ` · Remaining ${fmt(entry.remainingMinor)}` : ''}</Text>
       {entry.note ? <Text style={styles.muted}>{entry.note}</Text> : null}
     </Card>)}
@@ -504,10 +504,10 @@ const styles = themedStyles(() => StyleSheet.create({
   choice: { padding: spacing.md, marginBottom: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface },
   tag: { maxWidth:'55%',alignItems: 'flex-end', marginLeft: spacing.sm },
   tagLabel: { fontSize: 13, fontWeight: '600' },
-  tagAmount: { fontSize: 15, fontWeight: '700' },
+  tagAmount: { fontSize: 15, fontWeight: '600' },
   line: { flexWrap:'wrap',flexDirection: 'row', justifyContent: 'space-between', columnGap: spacing.md, paddingVertical: spacing.xs },
   lineStrong: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: spacing.xs, paddingTop: spacing.sm, marginBottom: spacing.sm },
   lineLabel: { color: colors.muted, flexShrink: 1 },
-  lineLabelStrong: { color: colors.text, fontWeight: '700' },
+  lineLabelStrong: { color: colors.text, fontWeight: '600' },
   lineValue: { color: colors.text, fontWeight: '600' },
 }));

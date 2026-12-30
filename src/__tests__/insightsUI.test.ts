@@ -179,7 +179,7 @@ test('category bars expose exact personal amount and navigate to dedicated Activ
   // Category shares are a donut with this row as its legend; the trend is a bar chart.
   expect(renderer!.root.findAllByType(DonutChart)).toHaveLength(1);
   expect(renderer!.root.findByType(BarChart).props.points).toHaveLength(6);
-  expect(food.props.iconColor).toBe('#446A5A');
+  expect(food.props.iconColor).toBe('#326049');
   await act(async () => food.props.onPress());
   expect(mockNavigation.navigate).toHaveBeenCalledWith('InsightsCategoryDetail', {
     categoryId: 'food', categoryName: 'Food', from: '2026-09-01', to: '2026-09-30', currency: 'PKR',

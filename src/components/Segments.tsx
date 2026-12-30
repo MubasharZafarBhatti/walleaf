@@ -66,7 +66,7 @@ export function Segments<T extends string>({
             adjustsFontSizeToFit
             style={{
               color: selected === option ? colors.primary : colors.text,
-              fontWeight: selected === option ? '700' : '500',
+              fontWeight: selected === option ? '600' : '500',
             }}
           >
             {option}

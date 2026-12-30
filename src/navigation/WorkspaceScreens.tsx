@@ -162,18 +162,19 @@ export function PlanScreen({ navigation }: any) {
       {tab === 'Upcoming' ? (
         <>
           <Card>
-            <Text style={{ color: colors.muted }}>Next 7 days</Text>
+            <Text style={{ color: colors.text, fontSize: 18, fontWeight: '600' }}>Next 7 days</Text>
             {week.overdue>0&&<View style={{flexDirection:'row',justifyContent:'space-between'}}><Text style={{color:colors.negative}}>Overdue bills</Text><MoneyText amount={week.overdue} currency={currency}/></View>}
             <View
               style={{ flexDirection: 'row', gap: spacing.md, marginTop: 8 }}
             >
               <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.text }}>Bills due</Text>
-                <MoneyText amount={total(false)} currency={currency} />
+                <Text style={{ color: colors.muted, fontSize: 13, marginBottom: 4 }}>Bills due</Text>
+                <MoneyText style={{fontSize:18}} amount={total(false)} currency={currency} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.text }}>Income due</Text>
+                <Text style={{ color: colors.muted, fontSize: 13, marginBottom: 4 }}>Income due</Text>
                 <MoneyText
+                  style={{fontSize:18}}
                   amount={total(true)}
                   type="positive"
                   currency={currency}
